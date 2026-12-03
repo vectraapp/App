@@ -6,6 +6,7 @@ import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import useCourseStore from '../../store/courseStore';
 import useAuthStore from '../../store/authStore';
+import { api } from '../../services/api';
 
 // Nigerian 5.0 scale
 const GRADE_POINTS = { A: 5, B: 4, C: 3, D: 2, E: 1, F: 0 };
@@ -48,14 +49,27 @@ export default function GpaCalculator() {
   const [targetCgpa, setTargetCgpa] = useState('');
   const [nextUnits, setNextUnits] = useState('20');
 
+  // Load from the account. If the account can't be reached, show the copy saved on this phone.
+  const loadRecords = async () => {
+    try {
+      const res = await api.get('/grades');
+      const fromServer = Array.isArray(res?.data) ? res.data : [];
+      setRecords(fromServer);
+      AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(fromServer)).catch(() => {});
+    } catch {
+      const raw = await AsyncStorage.getItem(STORAGE_KEY).catch(() => null);
+      setRecords(raw ? JSON.parse(raw) : []);
+    } finally {
+      setLoaded(true);
+    }
+  };
+
   useEffect(() => {
-    AsyncStorage.getItem(STORAGE_KEY)
-      .then((raw) => setRecords(raw ? JSON.parse(raw) : []))
-      .catch(() => setRecords([]))
-      .finally(() => setLoaded(true));
+    loadRecords();
   }, []);
 
-  const save = (next) => {
+  // Keep the phone copy in step with what is shown
+  const cacheLocally = (next) => {
     setRecords(next);
     AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {});
   };
@@ -64,6 +78,25 @@ export default function GpaCalculator() {
   const semesterRows = useMemo(() => records.map((r) => ({ ...r, ...gpaOf(r.courses) })), [records]);
 
   const myCourses = useCourseStore((s) => s.allCourses);
+
+  // Load this student's courses for their current part whenever the form opens
+  useEffect(() => {
+    if (adding && user?.department_id) {
+      useCourseStore.getState().loadForDepartment(user.department_id, user.current_level);
+    }
+  }, [adding, user?.department_id, user?.current_level]);
+
+  // When the form opens, or the semester changes, tick that semester's courses for the student's part
+  useEffect(() => {
+    if (!adding) return;
+    const wanted = semesterChoice === 1 ? 'first' : 'second';
+    const auto = {};
+    myCourses.forEach((c) => {
+      const sem = String(c.semester || '').toLowerCase();
+      if (!sem || sem.includes(wanted)) auto[c.code || c.course_code] = 'A';
+    });
+    setPicked(auto);
+  }, [adding, semesterChoice, myCourses]);
 
   const togglePick = (course) => {
     const code = course.code || course.course_code;
@@ -87,19 +120,32 @@ export default function GpaCalculator() {
     if (!(goalValue >= 0 && goalValue <= 5)) return Alert.alert('Goal GPA', 'Enter a goal between 0 and 5.');
     if (chosen.length === 0) return Alert.alert('Courses', 'Pick the courses you are taking this semester.');
     if (chosen.some((c) => !(c.units > 0))) return Alert.alert('Units', 'One of the courses has no credit units set.');
-    save([...records, {
-      id: `s_${Date.now()}`,
+    const payload = {
       label: label.trim(),
+      part: user?.current_level || null,
+      semester_no: semesterChoice,
       goal: goalValue,
-      courses: chosen,
-    }]);
+      courses: myCourses
+        .filter((c) => picked[c.code || c.course_code])
+        .map((c) => ({ code: c.code || c.course_code, title: c.title || '', units: Number(c.credit_units) || 0, grade: picked[c.code || c.course_code] })),
+    };
+    api.post('/grades', payload)
+      .then(() => loadRecords())
+      .catch(() => {
+        // Could not reach the account: keep it on this phone until it can be saved
+        cacheLocally([...records, { id: `local_${Date.now()}`, label: payload.label, goal: goalValue, courses: chosen }]);
+        Alert.alert('Saved on this phone', 'It will be saved to your account when you are online.');
+      });
     setGoal(''); setPicked({}); setAdding(false);
   };
 
   const removeSemester = (id) => {
     Alert.alert('Remove semester?', 'This deletes its grades from your calculator.', [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Remove', style: 'destructive', onPress: () => save(records.filter((r) => r.id !== id)) },
+      { text: 'Remove', style: 'destructive', onPress: () => {
+        if (String(id).startsWith('local_')) return cacheLocally(records.filter((r) => r.id !== id));
+        api.delete(`/grades/${id}`).then(() => loadRecords()).catch(() => Alert.alert('Could not remove', 'Try again when you are online.'));
+      } },
     ]);
   };
 
@@ -173,7 +219,7 @@ export default function GpaCalculator() {
           </View>
           <Text style={styles.muted}>{label}</Text>
           <TextInput style={styles.input} placeholder="Goal GPA, e.g. 4.50" placeholderTextColor={colors.text.muted} value={goal} onChangeText={setGoal} keyboardType="decimal-pad" />
-          <Text style={styles.muted}>Pick the courses you are doing this semester, then the grade you are aiming for in each.</Text>
+          <Text style={styles.muted}>Your courses for this semester are already ticked. Untick any you are not taking, then pick the grade you are aiming for in each.</Text>
           {myCourses.length === 0 && <Text style={styles.muted}>Your courses will show here once they load.</Text>}
           {myCourses.map((c) => {
             const code = c.code || c.course_code;
@@ -211,7 +257,7 @@ export default function GpaCalculator() {
         </TouchableOpacity>
       )}
 
-      {records.length > 0 && (
+      {(
         <View style={styles.planBox}>
           <Text style={styles.rowTitle}>Plan the next semester</Text>
           <View style={styles.planInputs}>
@@ -251,8 +297,8 @@ const createStyles = (c) => StyleSheet.create({
   linkBtn: { alignSelf: 'flex-start' },
   linkText: { color: c.brand.primary, ...FONTS.medium, fontSize: SIZES.sm },
   formActions: { flexDirection: 'row', justifyContent: 'flex-end', gap: 10 },
-  primaryBtn: { backgroundColor: c.brand.primary, borderRadius: 10, paddingVertical: 12, alignItems: 'center' },
-  primaryText: { color: '#fff', ...FONTS.semibold, fontSize: SIZES.sm },
+  primaryBtn: { backgroundColor: c.brand.primary, borderRadius: 12, paddingVertical: 18, paddingHorizontal: 28, alignItems: 'center', minWidth: 140 },
+  primaryText: { color: '#fff', ...FONTS.semibold, fontSize: SIZES.base },
   secondaryBtn: { borderRadius: 10, paddingVertical: 10, paddingHorizontal: 14, borderWidth: 1, borderColor: c.border },
   secondaryText: { color: c.text.primary, ...FONTS.medium, fontSize: SIZES.sm },
   planBox: { gap: 8, backgroundColor: c.background.secondary, borderRadius: 12, padding: 12 },

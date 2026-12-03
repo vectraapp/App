@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
 import { startQueueWatcher } from '../services/syncQueue';
+import { registerForPush, scheduleMorningGreetings } from '../services/notifications';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -17,6 +18,17 @@ function RootLayoutContent() {
     const stopWatching = startQueueWatcher();
     return () => stopWatching();
   }, []);
+
+  const isSignedIn = useAuthStore((s) => s.isAuthenticated);
+  const firstName = useAuthStore((s) => (s.user?.display_name || s.user?.displayName || '').split(' ')[0]);
+
+  // Once signed in: allow notifications, register this phone, and set the weekday greetings
+  useEffect(() => {
+    if (!isSignedIn) return;
+    registerForPush()
+      .then(() => scheduleMorningGreetings(firstName))
+      .catch((err) => console.warn('Notifications not set up:', err.message));
+  }, [isSignedIn]);
 
   useEffect(() => {
     initialize();

@@ -260,6 +260,13 @@ export default function ProfileScreen() {
             />
             <MenuItem
               colors={colors}
+              icon="bell"
+              label="Notifications"
+              sublabel="New materials and reminders"
+              onPress={() => router.push('/notifications')}
+            />
+            <MenuItem
+              colors={colors}
               icon="award"
               label="My Grades"
               sublabel="Goals, results and planning"
