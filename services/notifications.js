@@ -3,15 +3,17 @@ import * as Notifications from 'expo-notifications';
 import * as Device from 'expo-device';
 import { api } from './api';
 
-// Show notifications while the app is open, too
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldShowBanner: true,
-    shouldShowList: true,
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-  }),
-});
+// Show notifications while the app is open, too (phones only; the web has no notifications)
+if (Platform.OS !== 'web') {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+    }),
+  });
+}
 
 const GREETING_TIME = { hour: 7, minute: 30 };
 const GREETINGS = [
@@ -24,7 +26,7 @@ const GREETINGS = [
 
 /** Asks for permission and registers this phone for push messages. */
 export async function registerForPush() {
-  if (!Device.isDevice) return null;
+  if (Platform.OS === 'web' || !Device.isDevice) return null;
   const { status: existing } = await Notifications.getPermissionsAsync();
   let status = existing;
   if (existing !== 'granted') {
@@ -50,6 +52,7 @@ export async function registerForPush() {
  * It is scheduled on the phone, so it works without the server.
  */
 export async function scheduleMorningGreetings(firstName) {
+  if (Platform.OS === 'web') return;
   const scheduled = await Notifications.getAllScheduledNotificationsAsync();
   await Promise.all(
     scheduled
