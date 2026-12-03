@@ -22,7 +22,7 @@ export default function AboutScreen() {
   const styles = createStyles(colors);
 
   const features = [
-    { icon: 'mic', text: 'Record and transcribe lectures' },
+    { icon: 'mic', text: 'Record lectures and listen back any time' },
     { icon: 'cpu', text: 'AI-structured notes' },
     { icon: 'file-text', text: 'Past question database' },
     { icon: 'message-circle', text: 'AI study assistant' },

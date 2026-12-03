@@ -21,7 +21,7 @@ const SLIDES = [
   {
     id: '1',
     icon: 'mic',
-    title: 'Record & Transcribe Lectures',
+    title: 'Record Your Lectures',
     subtitle: 'Record your lectures and listen back any time, from anywhere.',
   },
   {
