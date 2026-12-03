@@ -4,13 +4,14 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
+import useCourseStore from '../../store/courseStore';
+import useAuthStore from '../../store/authStore';
 
 // Nigerian 5.0 scale
 const GRADE_POINTS = { A: 5, B: 4, C: 3, D: 2, E: 1, F: 0 };
 const GRADES = Object.keys(GRADE_POINTS);
 const STORAGE_KEY = 'gpa_records';
 
-const blankCourse = () => ({ id: `c_${Date.now()}_${Math.random()}`, name: '', units: '3', grade: 'A' });
 
 function gpaOf(courses) {
   const units = courses.reduce((sum, c) => sum + (Number(c.units) || 0), 0);
@@ -36,9 +37,14 @@ export default function GpaCalculator() {
   const [records, setRecords] = useState([]);
   const [loaded, setLoaded] = useState(false);
   const [adding, setAdding] = useState(false);
-  const [label, setLabel] = useState('');
+  // The semester defaults to the student's own part and the semester they are on
+  const user = useAuthStore((s) => s.user);
+  const currentSemester = useAuthStore((s) => s.semester);
+  const [semesterChoice, setSemesterChoice] = useState(currentSemester === 2 ? 2 : 1);
+  const part = user?.current_level || '';
+  const label = `${part ? part + ' · ' : ''}${semesterChoice === 1 ? '1st' : '2nd'} Semester`;
   const [goal, setGoal] = useState('');
-  const [courses, setCourses] = useState([blankCourse()]);
+  const [picked, setPicked] = useState({}); // courseCode -> grade
   const [targetCgpa, setTargetCgpa] = useState('');
   const [nextUnits, setNextUnits] = useState('20');
 
@@ -57,19 +63,37 @@ export default function GpaCalculator() {
   const overall = useMemo(() => cgpaOf(records), [records]);
   const semesterRows = useMemo(() => records.map((r) => ({ ...r, ...gpaOf(r.courses) })), [records]);
 
+  const myCourses = useCourseStore((s) => s.allCourses);
+
+  const togglePick = (course) => {
+    const code = course.code || course.course_code;
+    setPicked((prev) => {
+      const next = { ...prev };
+      if (next[code]) delete next[code];
+      else next[code] = 'A';
+      return next;
+    });
+  };
+
   const addSemester = () => {
     const goalValue = Number(goal);
-    const finished = courses.filter((c) => c.name.trim() || Number(c.units) > 0);
-    if (!label.trim()) return Alert.alert('Add a name', 'For example: Part 2, 1st Semester');
+    const chosen = myCourses
+      .filter((c) => picked[c.code || c.course_code])
+      .map((c) => ({
+        name: `${c.code || c.course_code} ${c.title || ''}`.trim(),
+        units: Number(c.credit_units) || 0,
+        grade: picked[c.code || c.course_code],
+      }));
     if (!(goalValue >= 0 && goalValue <= 5)) return Alert.alert('Goal GPA', 'Enter a goal between 0 and 5.');
-    if (finished.some((c) => !(Number(c.units) > 0))) return Alert.alert('Units', 'Each course needs units.');
+    if (chosen.length === 0) return Alert.alert('Courses', 'Pick the courses you are taking this semester.');
+    if (chosen.some((c) => !(c.units > 0))) return Alert.alert('Units', 'One of the courses has no credit units set.');
     save([...records, {
       id: `s_${Date.now()}`,
       label: label.trim(),
       goal: goalValue,
-      courses: finished.map(({ name, units, grade }) => ({ name: name.trim(), units: Number(units), grade })),
+      courses: chosen,
     }]);
-    setLabel(''); setGoal(''); setCourses([blankCourse()]); setAdding(false);
+    setGoal(''); setPicked({}); setAdding(false);
   };
 
   const removeSemester = (id) => {
@@ -79,7 +103,6 @@ export default function GpaCalculator() {
     ]);
   };
 
-  const updateCourse = (id, patch) => setCourses((list) => list.map((c) => (c.id === id ? { ...c, ...patch } : c)));
 
   // What GPA is needed next semester to reach the target CGPA
   const plan = useMemo(() => {
@@ -96,7 +119,7 @@ export default function GpaCalculator() {
 
   return (
     <View style={styles.wrap}>
-      <Text style={styles.heading}>Academic progress</Text>
+      <Text style={styles.heading}>My Grades</Text>
 
       <View style={styles.summary}>
         <View style={styles.summaryItem}>
@@ -114,7 +137,7 @@ export default function GpaCalculator() {
       </View>
 
       {semesterRows.length === 0 && !adding && (
-        <Text style={styles.muted}>Set a goal at the start of a semester, then enter your grades at the end to see your growth.</Text>
+        <Text style={styles.muted}>Set a goal at the start of a semester, then pick your courses and grades at the end to see your growth.</Text>
       )}
 
       {semesterRows.map((r) => {
@@ -141,31 +164,44 @@ export default function GpaCalculator() {
 
       {adding ? (
         <View style={styles.form}>
-          <TextInput style={styles.input} placeholder="Name, e.g. Part 2, 1st Semester" placeholderTextColor={colors.text.muted} value={label} onChangeText={setLabel} />
+          <View style={styles.gradeRow}>
+            {[1, 2].map((n) => (
+              <TouchableOpacity key={n} onPress={() => setSemesterChoice(n)} style={[styles.gradeChip, semesterChoice === n && styles.gradeChipActive]}>
+                <Text style={[styles.gradeText, semesterChoice === n && styles.gradeTextActive]}>{n === 1 ? '1st' : '2nd'} Semester</Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+          <Text style={styles.muted}>{label}</Text>
           <TextInput style={styles.input} placeholder="Goal GPA, e.g. 4.50" placeholderTextColor={colors.text.muted} value={goal} onChangeText={setGoal} keyboardType="decimal-pad" />
-          <Text style={styles.muted}>Grades: enter them at the end of the semester (leave them empty for now if you are setting a goal).</Text>
-          {courses.map((c) => (
-            <View key={c.id} style={styles.courseRow}>
-              <TextInput style={[styles.input, { flex: 1 }]} placeholder="Course" placeholderTextColor={colors.text.muted} value={c.name} onChangeText={(v) => updateCourse(c.id, { name: v })} />
-              <TextInput style={[styles.input, styles.unitsInput]} placeholder="Units" placeholderTextColor={colors.text.muted} value={c.units} onChangeText={(v) => updateCourse(c.id, { units: v.replace(/\D/g, '') })} keyboardType="number-pad" />
-              <View style={styles.gradeRow}>
-                {GRADES.map((g) => (
-                  <TouchableOpacity key={g} onPress={() => updateCourse(c.id, { grade: g })} style={[styles.gradeChip, c.grade === g && styles.gradeChipActive]}>
-                    <Text style={[styles.gradeText, c.grade === g && styles.gradeTextActive]}>{g}</Text>
-                  </TouchableOpacity>
-                ))}
+          <Text style={styles.muted}>Pick the courses you are doing this semester, then the grade you are aiming for in each.</Text>
+          {myCourses.length === 0 && <Text style={styles.muted}>Your courses will show here once they load.</Text>}
+          {myCourses.map((c) => {
+            const code = c.code || c.course_code;
+            const grade = picked[code];
+            return (
+              <View key={code} style={styles.courseRow}>
+                <TouchableOpacity onPress={() => togglePick(c)} style={styles.courseToggle}>
+                  <Feather name={grade ? 'check-square' : 'square'} size={18} color={colors.brand.primary} />
+                  <Text style={styles.courseText} numberOfLines={1}>{code} · {c.title} · {c.credit_units || 0} units</Text>
+                </TouchableOpacity>
+                {grade && (
+                  <View style={styles.gradeRow}>
+                    {GRADES.map((g) => (
+                      <TouchableOpacity key={g} onPress={() => setPicked((prev) => ({ ...prev, [code]: g }))} style={[styles.gradeChip, grade === g && styles.gradeChipActive]}>
+                        <Text style={[styles.gradeText, grade === g && styles.gradeTextActive]}>{g}</Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                )}
               </View>
-            </View>
-          ))}
-          <TouchableOpacity onPress={() => setCourses((list) => [...list, blankCourse()])} style={styles.linkBtn}>
-            <Text style={styles.linkText}>+ Add course</Text>
-          </TouchableOpacity>
+            );
+          })}
           <View style={styles.formActions}>
             <TouchableOpacity onPress={() => setAdding(false)} style={styles.secondaryBtn}>
               <Text style={styles.secondaryText}>Cancel</Text>
             </TouchableOpacity>
             <TouchableOpacity onPress={addSemester} style={styles.primaryBtn}>
-              <Text style={styles.primaryText}>Save semester</Text>
+              <Text style={styles.primaryText}>Next</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -203,7 +239,9 @@ const createStyles = (c) => StyleSheet.create({
   barFill: { height: '100%', backgroundColor: c.brand.primary, borderRadius: 3 },
   form: { gap: 10, backgroundColor: c.background.secondary, borderRadius: 12, padding: 12 },
   input: { borderWidth: 1, borderColor: c.border, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 9, fontSize: SIZES.sm, color: c.text.primary, backgroundColor: c.background.primary },
-  courseRow: { gap: 6 },
+  courseRow: { gap: 8, paddingVertical: 4 },
+  courseToggle: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  courseText: { flex: 1, color: c.text.primary, fontSize: SIZES.sm, ...FONTS.regular },
   unitsInput: { width: 70 },
   gradeRow: { flexDirection: 'row', gap: 6, flexWrap: 'wrap' },
   gradeChip: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 6, borderWidth: 1, borderColor: c.border },

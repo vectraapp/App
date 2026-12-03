@@ -1,5 +1,5 @@
 import * as Print from 'expo-print';
-import * as FileSystem from 'expo-file-system/legacy';
+import * as ImageManipulator from 'expo-image-manipulator';
 
 /**
  * Makes one PDF from the photos taken during a lecture. Each photo is one page,
@@ -8,9 +8,13 @@ import * as FileSystem from 'expo-file-system/legacy';
 export async function buildScanPdf(imageUris) {
   const pages = [];
   for (const uri of imageUris) {
-    const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
-    const mime = uri.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
-    pages.push(`<div class="page"><img src="data:${mime};base64,${base64}" /></div>`);
+    // Shrink each photo first: full-size photos make the PDF too big to write on the phone
+    const shrunk = await ImageManipulator.manipulateAsync(
+      uri,
+      [{ resize: { width: 1200 } }],
+      { compress: 0.7, format: ImageManipulator.SaveFormat.JPEG, base64: true }
+    );
+    pages.push(`<div class="page"><img src="data:image/jpeg;base64,${shrunk.base64}" /></div>`);
   }
   const html = `<!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">
     <style>

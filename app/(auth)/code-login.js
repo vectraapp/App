@@ -9,6 +9,7 @@ import { Button } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import { api } from '../../services/api';
 import useAuthStore from '../../store/authStore';
+import { entryRoute } from '../../services/tour';
 
 const CODE_LENGTH = 6;
 
@@ -59,7 +60,7 @@ export default function CodeLoginScreen() {
       if (user?.role === 'admin' || user?.role === 'super_admin') {
         router.replace('/(admin)/dashboard');
       } else if (onboardingCompleted) {
-        router.replace('/(tabs)/my-courses');
+        router.replace(await entryRoute(useAuthStore.getState().user?.id));
       } else {
         router.replace('/(auth)/onboarding');
       }

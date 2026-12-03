@@ -19,7 +19,6 @@ import { useToast } from '../../components/shared/Toast';
 import { useTheme } from '../../context/ThemeContext';
 import useAuthStore from '../../store/authStore';
 import { getSchoolNames } from '../../services/school';
-import GpaCalculator from '../../components/academics/GpaCalculator';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -258,6 +257,13 @@ export default function ProfileScreen() {
               label="Bookmarks"
               sublabel="Saved questions"
               onPress={() => router.push('/bookmarks')}
+            />
+            <MenuItem
+              colors={colors}
+              icon="award"
+              label="My Grades"
+              sublabel="Goals, results and planning"
+              onPress={() => router.push('/academics')}
               isLast
             />
           </Card>
@@ -347,7 +353,6 @@ export default function ProfileScreen() {
 
         {/* Version */}
         <Text style={styles.version}>Vectra v1.0.0</Text>
-        <GpaCalculator />
       </ScrollView>
 
       {/* Photo Options Modal */}

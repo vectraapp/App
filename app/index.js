@@ -7,6 +7,7 @@ import * as SplashScreen from 'expo-splash-screen';
 import useAuthStore from '../store/authStore';
 import { useTheme } from '../context/ThemeContext';
 import { FONTS, SIZES } from '../constants/theme';
+import { entryRoute } from '../services/tour';
 
 // Keep the splash screen visible while we fetch resources
 SplashScreen.preventAutoHideAsync();
@@ -115,7 +116,7 @@ export default function Index() {
         const { isAuthenticated, onboardingCompleted } = useAuthStore.getState();
 
         if (isAuthenticated && onboardingCompleted) {
-          router.replace('/(tabs)/my-courses');
+          router.replace(await entryRoute(useAuthStore.getState().user?.id));
         } else if (isAuthenticated && !onboardingCompleted) {
           router.replace('/(auth)/onboarding');
         } else if (introComplete === 'true') {

@@ -16,6 +16,7 @@ import { useToast } from '../../components/shared/Toast';
 import useAuthStore from '../../store/authStore';
 import { api } from '../../services/api';
 import { ACTIVE_UNIVERSITY_CODE } from '../../constants/university';
+import { entryRoute } from '../../services/tour';
 
 const TOTAL_STEPS = 6;
 
@@ -290,7 +291,7 @@ export default function OnboardingScreen() {
       });
 
       showToast('success', 'You\'re all set! Welcome to Vectra.');
-      router.replace('/(tabs)/my-courses');
+      router.replace(await entryRoute(useAuthStore.getState().user?.id));
     } catch (err) {
       showToast('error', err.message || 'Something went wrong. Please try again.');
     } finally {

@@ -17,6 +17,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { Button, Input } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import useAuthStore from '../../store/authStore';
+import { entryRoute } from '../../services/tour';
 
 export default function LoginScreen() {
   const router = useRouter();
@@ -60,7 +61,7 @@ export default function LoginScreen() {
       if (userRole === 'admin' || userRole === 'super_admin') {
         router.replace('/(admin)/dashboard');
       } else if (onboardingCompleted) {
-        router.replace('/(tabs)/my-courses');
+        router.replace(await entryRoute(useAuthStore.getState().user?.id));
       } else {
         router.replace('/(auth)/onboarding');
       }
@@ -81,7 +82,7 @@ export default function LoginScreen() {
       if (userRole === 'admin' || userRole === 'super_admin') {
         router.replace('/(admin)/dashboard');
       } else if (onboardingCompleted) {
-        router.replace('/(tabs)/my-courses');
+        router.replace(await entryRoute(useAuthStore.getState().user?.id));
       } else {
         router.replace('/(auth)/onboarding');
       }

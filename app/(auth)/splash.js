@@ -6,6 +6,7 @@ import { Feather } from '@expo/vector-icons';
 import { useTheme } from '../../context/ThemeContext';
 import { FONTS, SIZES } from '../../constants/theme';
 import useAuthStore from '../../store/authStore';
+import { entryRoute } from '../../services/tour';
 
 export default function SplashScreen() {
   const router = useRouter();
@@ -69,7 +70,7 @@ export default function SplashScreen() {
         const introComplete = await AsyncStorage.getItem('introComplete');
 
         if (isAuthenticated) {
-          router.replace('/(tabs)/my-courses');
+          router.replace(await entryRoute(useAuthStore.getState().user?.id));
         } else if (introComplete === 'true') {
           router.replace('/(auth)/login');
         } else {

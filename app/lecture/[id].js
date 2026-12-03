@@ -484,7 +484,7 @@ export default function LectureDetailScreen() {
                 resizeMode="contain"
               />
             )}
-            {selectedPhoto?.timestamp && (
+            {selectedPhoto && selectedPhoto.timestamp != null && (
               <View style={styles.photoViewerInfo}>
                 <Text style={styles.photoViewerTimestamp}>
                   Captured at {selectedPhoto.timestamp}
