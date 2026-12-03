@@ -15,7 +15,7 @@ import { FONTS, SIZES } from '../../constants/theme';
 import { Card } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_ADMIN_DASHBOARD } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function AdminDashboard() {
   const router = useRouter();
@@ -27,8 +27,18 @@ export default function AdminDashboard() {
 
   const loadDashboard = async () => {
     try {
-      await delay(500);
-      setStats(DUMMY_ADMIN_DASHBOARD);
+      const [analytics, published, pendingUploads, pendingQuestions] = await Promise.all([
+        api.get('/admin/analytics'),
+        api.get('/uploads/published?limit=1'),
+        api.get('/uploads/admin/pending?limit=1'),
+        api.get('/questions/admin/pending?limit=1'),
+      ]);
+      setStats({
+        totalUsers: analytics.data?.total_users ?? 0,
+        totalQuestions: published.pagination?.total ?? 0,
+        totalLectures: analytics.data?.total_lectures ?? 0,
+        pendingApprovals: (pendingUploads.pagination?.total ?? 0) + (pendingQuestions.pagination?.total ?? 0),
+      });
     } catch (err) {
       showToast('error', 'Failed to load dashboard data');
     } finally {

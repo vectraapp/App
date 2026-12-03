@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather, FontAwesome } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
+import { FEATURES } from '../../constants/features';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Input } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
@@ -158,27 +159,37 @@ export default function LoginScreen() {
               style={styles.loginButton}
             />
 
-            {/* Divider */}
-            <View style={styles.divider}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {FEATURES.googleSignIn && (
+              <>
+              {/* Divider */}
+              <View style={styles.divider}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>or</Text>
+                <View style={styles.dividerLine} />
+              </View>
 
-            {/* Google Button */}
-            <TouchableOpacity
-              style={styles.googleBtn}
-              onPress={handleGoogleLogin}
-              disabled={googleLoading}
-              activeOpacity={0.8}
-            >
-              {googleLoading ? (
-                <Feather name="loader" size={18} color={colors.text.secondary} />
-              ) : (
-                <FontAwesome name="google" size={18} color="#EA4335" />
-              )}
-              <Text style={styles.googleBtnText}>Continue with Google</Text>
-            </TouchableOpacity>
+              {/* Google Button */}
+              <TouchableOpacity
+                style={styles.googleBtn}
+                onPress={handleGoogleLogin}
+                disabled={googleLoading}
+                activeOpacity={0.8}
+              >
+                {googleLoading ? (
+                  <Feather name="loader" size={18} color={colors.text.secondary} />
+                ) : (
+                  <FontAwesome name="google" size={18} color="#EA4335" />
+                )}
+                <Text style={styles.googleBtnText}>Continue with Google</Text>
+              </TouchableOpacity>
+              </>
+            )}
+
+            {FEATURES.codeLogin && (
+              <TouchableOpacity onPress={() => router.push('/(auth)/code-login')} style={{ alignSelf: 'center', padding: 8 }}>
+                <Text style={{ color: colors.brand.primary, ...FONTS.medium }}>Sign in with a code instead</Text>
+              </TouchableOpacity>
+            )}
 
             {/* Sign Up Link */}
             <View style={styles.signupContainer}>

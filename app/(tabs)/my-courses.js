@@ -17,6 +17,8 @@ import { SkeletonCourseList } from '../../components/shared/Skeleton';
 import useAuthStore from '../../store/authStore';
 import useCourseStore from '../../store/courseStore';
 import { api } from '../../services/api';
+import { cachedGet } from '../../services/cache';
+import { getSchoolNames } from '../../services/school';
 
 
 export default function MyCoursesScreen() {
@@ -27,6 +29,7 @@ export default function MyCoursesScreen() {
   const { colors } = useTheme();
 
   const [courses, setCourses] = useState([]);
+  const [schoolNames, setSchoolNames] = useState({ department: '' });
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState([]);
@@ -57,6 +60,10 @@ export default function MyCoursesScreen() {
     loadData();
   }, []);
 
+  useEffect(() => {
+    getSchoolNames(user).then(setSchoolNames).catch(() => {});
+  }, [user?.university_id, user?.faculty_id, user?.department_id]);
+
   // Instant local search from cached university courses
   useEffect(() => {
     if (!isSearching) { setSearchResults([]); return; }
@@ -70,12 +77,17 @@ export default function MyCoursesScreen() {
         setLoading(false);
         return;
       }
-      const res = await api.getCourses(departmentId);
+      // Only this student's department and part. Shows the saved copy at once, then refreshes quietly.
+      const currentLevel = user?.current_level || user?.profile?.current_level;
+      const query = currentLevel ? `?level=${encodeURIComponent(currentLevel)}` : '';
+      const res = await cachedGet(
+        `courses:${departmentId}|${currentLevel || ''}`,
+        `/data/courses/${departmentId}${query}`,
+        { maxAgeMs: 6 * 60 * 60 * 1000 }
+      );
       const data = res?.data || res?.courses || [];
       const all = Array.isArray(data) ? data : [];
 
-      // Filter by current level — only show courses for the student's year
-      const currentLevel = user?.current_level || user?.profile?.current_level;
       const levelFiltered = currentLevel
         ? all.filter((c) => !c.level || c.level === currentLevel)
         : all;
@@ -137,7 +149,7 @@ export default function MyCoursesScreen() {
               Hello, {user?.display_name?.split(' ')[0] || user?.displayName?.split(' ')[0] || 'Student'}
             </Text>
             <Text style={styles.headerSubtitle}>
-              {user?.department_id || 'Department'} · {user?.current_level || ''} · {semester === 1 ? '1st' : '2nd'} Semester
+              {schoolNames.department || 'Your department'} · {user?.current_level || ''} · {semester === 1 ? '1st' : '2nd'} Semester
             </Text>
           </View>
           <TouchableOpacity

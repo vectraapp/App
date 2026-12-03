@@ -6,6 +6,22 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { API_BASE_URL, API_ENDPOINTS } from '../constants/api';
 
+// Requests fail after 15 seconds instead of hanging, so screens can show an error
+const REQUEST_TIMEOUT_MS = 15000;
+
+async function fetchWithTimeout(url, options = {}) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+  try {
+    return await fetch(url, { ...options, signal: controller.signal });
+  } catch {
+    // Timeout or no connection: same message either way
+    throw new Error('Could not reach the server. Check your connection and try again.');
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 class ApiService {
   constructor() {
     this.baseUrl = API_BASE_URL;
@@ -38,8 +54,39 @@ class ApiService {
     this.token = null;
   }
 
+  // Exchange the stored refresh token for a new session. Concurrent callers share one refresh,
+  // because a refresh token can only be used once.
+  async refreshSession() {
+    if (!this.refreshing) {
+      this.refreshing = (async () => {
+        try {
+          const raw = await AsyncStorage.getItem('session');
+          const session = raw ? JSON.parse(raw) : null;
+          if (!session?.refresh_token) return null;
+          const res = await fetchWithTimeout(`${this.baseUrl}/auth/refresh`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: session.refresh_token }),
+          });
+          const json = await res.json().catch(() => null);
+          const newSession = json?.data?.session;
+          if (!res.ok || !newSession) return null;
+          await AsyncStorage.setItem('session', JSON.stringify(newSession));
+          this.token = newSession.access_token;
+          return newSession.access_token;
+        } catch {
+          return null;
+        } finally {
+          this.refreshing = null;
+        }
+      })();
+    }
+    return this.refreshing;
+  }
+
   // Make API request
   async request(endpoint, options = {}) {
+    const { _retried, ...fetchOptions } = options;
     const url = `${this.baseUrl}${endpoint}`;
     const token = await this.getToken();
 
@@ -53,13 +100,19 @@ class ApiService {
     }
 
     const config = {
-      ...options,
+      ...fetchOptions,
       headers,
     };
 
     try {
       console.log(`[API] ${options.method || 'GET'} ${url}`);
-      const response = await fetch(url, config);
+      const response = await fetchWithTimeout(url, config);
+
+      // Expired access token: refresh once and retry. Auth routes are excluded to avoid loops.
+      if (response.status === 401 && !_retried && !endpoint.startsWith('/auth/')) {
+        const freshToken = await this.refreshSession();
+        if (freshToken) return this.request(endpoint, { ...options, _retried: true });
+      }
 
       // Safely parse body — empty responses (e.g. rate-limit or server crash) return null
       const text = await response.text();
@@ -196,6 +249,14 @@ class ApiService {
     return response;
   }
 
+  async requestLoginCode(email) {
+    return this.post('/auth/code/request', { email });
+  }
+
+  async verifyLoginCode(email, code) {
+    return this.post('/auth/code/verify', { email, code });
+  }
+
   async signout() {
     try {
       await this.post(API_ENDPOINTS.AUTH.SIGNOUT, {});
@@ -246,6 +307,17 @@ class ApiService {
       name: 'recording.m4a',
     });
     return this.uploadFile(API_ENDPOINTS.LECTURES.UPLOAD_AUDIO, formData);
+  }
+
+  async uploadLecturePdf(lectureId, pdfUri) {
+    const formData = new FormData();
+    formData.append('lectureId', lectureId);
+    formData.append('pdf', {
+      uri: pdfUri,
+      type: 'application/pdf',
+      name: 'lecture-photos.pdf',
+    });
+    return this.uploadFile('/lectures/upload-pdf', formData);
   }
 
   async uploadLectureImages(lectureId, images) {

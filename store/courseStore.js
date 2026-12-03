@@ -1,56 +1,38 @@
 import { create } from 'zustand';
-import AsyncStorage from '@react-native-async-storage/async-storage';
-import { api } from '../services/api';
+import { cachedGet } from '../services/cache';
 
-const CACHE_KEY = 'course_cache';
-const CACHE_TTL = 60 * 60 * 1000; // 1 hour
+// Only the student's own department and part are loaded, from the saved copy when there is one
+const COURSE_MAX_AGE_MS = 6 * 60 * 60 * 1000; // refresh course lists every 6 hours
 
 const useCourseStore = create((set, get) => ({
-  allCourses: [],       // all courses for the university
-  cacheUniversityId: null,
-  cacheTimestamp: null,
+  allCourses: [],      // courses for the student's department and part
+  scopeKey: null,      // which department and part the list is for
   loading: false,
 
-  // Load from AsyncStorage on app start
-  hydrate: async () => {
+  // Load the courses for one department and part, then keep them in memory
+  loadForDepartment: async (departmentId, level) => {
+    if (!departmentId) return;
+    const scopeKey = `${departmentId}|${level || ''}`;
+    if (get().scopeKey === scopeKey && get().allCourses.length > 0) return;
+
+    const query = level ? `?level=${encodeURIComponent(level)}` : '';
+    set({ loading: get().allCourses.length === 0 });
     try {
-      const raw = await AsyncStorage.getItem(CACHE_KEY);
-      if (!raw) return;
-      const { courses, universityId, timestamp } = JSON.parse(raw);
-      if (courses && universityId) {
-        set({ allCourses: courses, cacheUniversityId: universityId, cacheTimestamp: timestamp });
-      }
-    } catch (_) {}
-  },
-
-  // Fetch all courses for the university and cache
-  loadForUniversity: async (universityId) => {
-    if (!universityId) return;
-
-    const { cacheUniversityId, cacheTimestamp, loading } = get();
-    if (loading) return;
-
-    // Use cache if same university and not expired
-    const now = Date.now();
-    if (
-      cacheUniversityId === universityId &&
-      cacheTimestamp &&
-      now - cacheTimestamp < CACHE_TTL
-    ) return;
-
-    set({ loading: true });
-    try {
-      const res = await api.get(`/data/universities/${universityId}/courses`);
+      const res = await cachedGet(
+        `courses:${scopeKey}`,
+        `/data/courses/${departmentId}${query}`,
+        { maxAgeMs: COURSE_MAX_AGE_MS }
+      );
       const courses = Array.isArray(res?.data) ? res.data : [];
-      set({ allCourses: courses, cacheUniversityId: universityId, cacheTimestamp: now, loading: false });
-      await AsyncStorage.setItem(CACHE_KEY, JSON.stringify({ courses, universityId, timestamp: now }));
+      set({ allCourses: courses, scopeKey });
     } catch (err) {
-      console.warn('[CourseStore] Failed to load university courses:', err.message);
+      console.warn('[CourseStore] Failed to load courses:', err.message);
+    } finally {
       set({ loading: false });
     }
   },
 
-  // Local search across all cached courses — instant, no API
+  // Local search across the loaded courses, instant and without a request
   search: (query) => {
     const { allCourses } = get();
     if (!query || !query.trim()) return [];
@@ -63,10 +45,7 @@ const useCourseStore = create((set, get) => ({
     );
   },
 
-  clearCache: async () => {
-    await AsyncStorage.removeItem(CACHE_KEY);
-    set({ allCourses: [], cacheUniversityId: null, cacheTimestamp: null });
-  },
+  clearCache: () => set({ allCourses: [], scopeKey: null }),
 }));
 
 export default useCourseStore;

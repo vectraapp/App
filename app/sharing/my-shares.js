@@ -16,7 +16,7 @@ import * as Clipboard from 'expo-clipboard';
 import { FONTS, SIZES } from '../../constants/theme';
 import { Card } from '../../components/shared';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_MY_SHARES } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function MySharesScreen() {
   const router = useRouter();
@@ -31,11 +31,11 @@ export default function MySharesScreen() {
 
   const loadShares = async () => {
     try {
-      await delay(400);
-      const mapped = DUMMY_MY_SHARES.map(share => ({
+      const res = await api.get('/shares/my-shares');
+      const mapped = (res.data || []).map(share => ({
         id: share.id,
-        lectureTitle: share.resource_title,
-        course: share.course_code,
+        lectureTitle: share.resource_metadata?.title || share.resource_metadata?.topic || share.code_type,
+        course: share.resource_metadata?.course_code || '',
         code: share.code,
         createdAt: new Date(share.created_at),
         expiresAt: share.expires_at ? new Date(share.expires_at) : null,
@@ -60,7 +60,7 @@ export default function MySharesScreen() {
     await Clipboard.setStringAsync(code);
   };
 
-  const handleRevokeShare = (shareId) => {
+  const handleRevokeShare = (shareId, shareCode) => {
     Alert.alert(
       'Revoke Share',
       'Are you sure you want to revoke this share? Anyone who has redeemed the code will lose access.',
@@ -71,7 +71,7 @@ export default function MySharesScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await delay(400);
+              await api.delete(`/shares/${shareCode}`);
               setShares(prev => prev.filter(s => s.id !== shareId));
             } catch (err) {
               Alert.alert('Error', err.message || 'Failed to revoke share');
@@ -123,7 +123,7 @@ export default function MySharesScreen() {
           {!isExpired && (
             <TouchableOpacity
               style={styles.revokeBtn}
-              onPress={() => handleRevokeShare(item.id)}
+              onPress={() => handleRevokeShare(item.id, item.code)}
             >
               <Feather name="x" size={16} color={colors.brand.error} />
             </TouchableOpacity>

@@ -6,11 +6,12 @@ import {
   ScrollView,
   FlatList,
 } from 'react-native';
+import { ComingSoon } from '../../components/shared';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES, SHADOWS } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { DUMMY_STUDY_STREAK, delay } from '../../services/dummyData';
+import { api } from '../../services/api';
 import { SkeletonStreaks } from '../../components/shared/Skeleton';
 
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
@@ -28,12 +29,19 @@ export default function StreaksTab() {
 
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const load = async () => {
-      await delay(400);
-      setData(DUMMY_STUDY_STREAK);
-      setLoading(false);
+      try {
+        const res = await api.get('/streaks/me');
+        setData(res.data);
+      } catch (err) {
+        console.error('Failed to load streaks:', err);
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, []);
@@ -41,6 +49,20 @@ export default function StreaksTab() {
   if (loading) {
     return (
       <SkeletonStreaks />
+    );
+  }
+
+  if (error || !data) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
+          <ComingSoon
+            icon="award"
+            title="Streaks coming soon"
+            message="Study streaks, badges and the leaderboard are being set up. They will appear here once they are ready."
+          />
+        </View>
+      </SafeAreaView>
     );
   }
 

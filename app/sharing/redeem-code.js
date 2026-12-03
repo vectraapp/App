@@ -18,7 +18,8 @@ import { useTheme } from '../../context/ThemeContext';
 export default function RedeemCodeScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const [code, setCode] = useState(['', '', '', '', '', '']);
+  const CODE_LENGTH = 8; // share codes are 8 characters
+  const [code, setCode] = useState(Array(CODE_LENGTH).fill(''));
   const [isRedeeming, setIsRedeeming] = useState(false);
   const [error, setError] = useState('');
   const [success, setSuccess] = useState(null);
@@ -29,12 +30,12 @@ export default function RedeemCodeScreen() {
 
     // Handle paste
     if (value.length > 1) {
-      const pastedCode = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-      for (let i = 0; i < 6; i++) {
+      const pastedCode = value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, CODE_LENGTH);
+      for (let i = 0; i < CODE_LENGTH; i++) {
         newCode[i] = pastedCode[i] || '';
       }
       setCode(newCode);
-      if (pastedCode.length === 6) {
+      if (pastedCode.length === CODE_LENGTH) {
         inputRefs.current[5]?.focus();
       }
       return;
@@ -59,8 +60,8 @@ export default function RedeemCodeScreen() {
 
   const handleRedeem = async () => {
     const fullCode = code.join('');
-    if (fullCode.length !== 6) {
-      setError('Please enter a complete 6-character code');
+    if (fullCode.length !== CODE_LENGTH) {
+      setError(`Please enter the complete ${CODE_LENGTH}-character code`);
       return;
     }
 
@@ -97,7 +98,7 @@ export default function RedeemCodeScreen() {
 
               <Text style={styles.title}>Enter Share Code</Text>
               <Text style={styles.subtitle}>
-                Enter the 6-character code to access shared content
+                Enter the 8-character code to access shared content
               </Text>
 
               {/* Code Input */}
@@ -114,7 +115,7 @@ export default function RedeemCodeScreen() {
                     value={digit}
                     onChangeText={(value) => handleCodeChange(value, index)}
                     onKeyPress={(e) => handleKeyPress(e, index)}
-                    maxLength={6}
+                    maxLength={CODE_LENGTH}
                     autoCapitalize="characters"
                     autoCorrect={false}
                     keyboardType="default"
@@ -135,10 +136,10 @@ export default function RedeemCodeScreen() {
               <TouchableOpacity
                 style={[
                   styles.redeemButton,
-                  code.join('').length !== 6 && styles.redeemButtonDisabled,
+                  code.join('').length !== CODE_LENGTH && styles.redeemButtonDisabled,
                 ]}
                 onPress={handleRedeem}
-                disabled={isRedeeming || code.join('').length !== 6}
+                disabled={isRedeeming || code.join('').length !== CODE_LENGTH}
               >
                 {isRedeeming ? (
                   <ActivityIndicator color={colors.white} size="small" />
@@ -260,18 +261,18 @@ const createStyles = (colors) => StyleSheet.create({
   },
   codeInputContainer: {
     flexDirection: 'row',
-    gap: 8,
+    gap: 5,
     marginBottom: 16,
   },
   codeInput: {
-    width: 48,
-    height: 56,
+    width: 34,
+    height: 48,
     borderRadius: SIZES.radiusSm,
     backgroundColor: colors.background.tertiary,
     borderWidth: 2,
     borderColor: colors.border,
     textAlign: 'center',
-    fontSize: SIZES.xl,
+    fontSize: SIZES.lg,
     color: colors.text.primary,
     ...FONTS.bold,
   },

@@ -8,12 +8,13 @@ import {
   TouchableOpacity,
   ActivityIndicator,
 } from 'react-native';
+import { ComingSoon } from '../components/shared';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES, SHADOWS } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
-import { DUMMY_STUDY_STREAK, delay } from '../services/dummyData';
+import { api } from '../services/api';
 
 const DAYS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
@@ -31,12 +32,32 @@ export default function StreaksScreen() {
 
   const [loading, setLoading] = useState(true);
   const [data, setData] = useState(null);
+  const [error, setError] = useState('');
 
   useEffect(() => {
     const load = async () => {
-      await delay(500);
-      setData(DUMMY_STUDY_STREAK);
-      setLoading(false);
+      try {
+        const [me, board] = await Promise.all([
+          api.get('/streaks/me'),
+          api.get('/leaderboard/my-courses'),
+        ]);
+        setData({
+          ...me.data,
+          leaderboard: (board.data?.entries || []).map((e) => ({
+            rank: e.rank,
+            name: e.display_name,
+            xp: e.points,
+            streak: e.current_streak,
+            is_you: e.is_self,
+            department: '',
+          })),
+        });
+      } catch (err) {
+        console.error('Failed to load streaks:', err);
+        setError(err.message);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, []);
@@ -65,6 +86,20 @@ export default function StreaksScreen() {
   }
 
   const weekProgress = data.this_week_days / 7;
+  if (error || !data) {
+    return (
+      <SafeAreaView style={styles.safe}>
+        <View style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
+          <ComingSoon
+            icon="award"
+            title="Streaks coming soon"
+            message="Study streaks, badges and the leaderboard are being set up. They will appear here once they are ready."
+          />
+        </View>
+      </SafeAreaView>
+    );
+  }
+
 
   return (
     <SafeAreaView style={styles.safe}>

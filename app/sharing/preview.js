@@ -14,7 +14,8 @@ import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Button } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
-import { delay } from '../../services/dummyData';
+import { api } from '../../services/api';
+import { keepSharedLecture } from '../../services/sharedDownloads';
 
 export default function SharePreviewScreen() {
   const router = useRouter();
@@ -35,21 +36,8 @@ export default function SharePreviewScreen() {
     setLoading(true);
     setError('');
     try {
-      await delay(600);
-      setPreview({
-        code: code || 'DEMO01',
-        type: 'lecture',
-        resource: {
-          topic: 'Memory Management & Paging',
-          courseCode: 'CSC301',
-          courseName: 'Operating Systems',
-          lecturer: 'Prof. Adeyemi',
-          date: new Date(Date.now() - 2 * 86400000).toISOString(),
-          duration: 2700,
-        },
-        creatorEmail: 'friend@oau.edu.ng',
-        expiresAt: new Date(Date.now() + 7 * 86400000).toISOString(),
-      });
+      const res = await api.get(`/shares/preview/${encodeURIComponent(code)}`);
+      setPreview({ ...res.data, code });
     } catch (err) {
       setError(err.message || 'Failed to load share preview');
     } finally {
@@ -60,9 +48,17 @@ export default function SharePreviewScreen() {
   const handleRedeem = async () => {
     setRedeeming(true);
     try {
-      await delay(800);
-      showToast('success', 'Content saved to your library!');
-      router.replace('/(tabs)/my-courses');
+      await api.redeemShareCode(code);
+      // Download the files now, so they stay on this phone after the code expires
+      if (preview?.type === 'lecture' && preview?.resource) {
+        try {
+          await keepSharedLecture(code, preview.resource);
+        } catch (err) {
+          console.error('[Share] Could not download files:', err);
+        }
+      }
+      showToast('success', 'Saved to your lectures. The files are on this phone.');
+      router.replace('/sharing/shared-with-me');
     } catch (err) {
       showToast('error', err.message || 'Failed to redeem');
     } finally {

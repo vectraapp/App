@@ -14,7 +14,8 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES, SHADOWS } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { EmptyState } from '../components/shared';
-import { delay, DUMMY_DOWNLOADS, DUMMY_DOWNLOAD_STATS } from '../services/dummyData';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import * as FileSystem from 'expo-file-system/legacy';
 
 const FILTER_CHIPS = ['All', 'Questions', 'Lectures', 'Textbooks'];
 
@@ -59,12 +60,34 @@ export default function DownloadsScreen() {
   const [stats, setStats] = useState(null);
   const [activeChip, setActiveChip] = useState('All');
 
+  // Lectures recorded on this device are the only files saved locally right now
   useEffect(() => {
     const load = async () => {
-      await delay(400);
-      setDownloads(DUMMY_DOWNLOADS);
-      setStats(DUMMY_DOWNLOAD_STATS);
-      setLoading(false);
+      try {
+        const raw = await AsyncStorage.getItem('local_lectures');
+        const lectures = raw ? JSON.parse(raw) : [];
+        const items = await Promise.all(lectures.map(async (l) => {
+          let sizeBytes = 0;
+          try {
+            const info = await FileSystem.getInfoAsync(l.audio_url, { size: true });
+            sizeBytes = info.exists ? info.size || 0 : 0;
+          } catch (_) {}
+          return {
+            id: l.id,
+            type: 'lecture',
+            title: l.topic || 'Lecture',
+            subtitle: l.course_code || '',
+            size_mb: sizeBytes / (1024 * 1024),
+            downloaded_at: l.created_at,
+          };
+        }));
+        setDownloads(items);
+        setStats({ total_size_mb: items.reduce((sum, i) => sum + i.size_mb, 0) });
+      } catch (err) {
+        console.error('Failed to load downloads:', err);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, []);
@@ -93,7 +116,6 @@ export default function DownloadsScreen() {
     );
   };
 
-  const storageUsedPct = stats ? Math.min((stats.total_size_mb / stats.storage_limit_mb) * 100, 100) : 0;
 
   const renderItem = ({ item }) => {
     const type = getTypeFromItem(item);
@@ -174,19 +196,6 @@ export default function DownloadsScreen() {
                       <Text style={styles.statNumber}>{formatSize(stats.total_size_mb)}</Text>
                       <Text style={styles.statLabel}>Used</Text>
                     </View>
-                    <View style={styles.statDivider} />
-                    <View style={styles.statItem}>
-                      <Feather name="database" size={20} color={colors.text.muted} />
-                      <Text style={styles.statNumber}>{formatSize(stats.storage_limit_mb)}</Text>
-                      <Text style={styles.statLabel}>Limit</Text>
-                    </View>
-                  </View>
-                  <View style={styles.storageBarRow}>
-                    <Text style={styles.storageLabel}>Storage Used</Text>
-                    <Text style={styles.storagePercent}>{storageUsedPct.toFixed(1)}%</Text>
-                  </View>
-                  <View style={styles.storageBarBg}>
-                    <View style={[styles.storageBarFill, { width: `${storageUsedPct}%` }]} />
                   </View>
                 </View>
               )}

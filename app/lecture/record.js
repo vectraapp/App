@@ -3,21 +3,21 @@ import { View, Text, StyleSheet, TouchableOpacity, Alert, TextInput, ScrollView,
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { Audio } from 'expo-av';
+import {
+  useAudioRecorder,
+  RecordingPresets,
+  requestRecordingPermissionsAsync,
+  setAudioModeAsync,
+} from 'expo-audio';
 import * as ImagePicker from 'expo-image-picker';
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { api } from '../../services/api';
+import { buildScanPdf } from '../../services/scanPdf';
+import { enqueueLecture } from '../../services/syncQueue';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
-import { delay } from '../../services/dummyData';
-
-const PROCESSING_STEPS = [
-  { id: 'transcribe', label: 'Transcribing audio...', icon: 'mic', duration: 2200 },
-  { id: 'organize', label: 'Organizing notes...', icon: 'file-text', duration: 1600 },
-  { id: 'pdf', label: 'Generating PDF...', icon: 'download', duration: 1200 },
-  { id: 'save', label: 'Saving lecture...', icon: 'check-circle', duration: 700 },
-];
 
 export default function RecordScreen() {
   const { courseCode, courseName, courseId } = useLocalSearchParams();
@@ -30,8 +30,10 @@ export default function RecordScreen() {
   const [isRecording, setIsRecording] = useState(false);
   const [isPaused, setIsPaused] = useState(false);
   const [seconds, setSeconds] = useState(0);
-  const [recording, setRecording] = useState(null);
+  const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [recordingUri, setRecordingUri] = useState(null);
+  const [pendingUri, setPendingUri] = useState(null); // stopped recording, waiting to be saved
+  const pendingUriRef = useRef(null);
   const [hasPermission, setHasPermission] = useState(null);
 
   // Lecture details
@@ -42,9 +44,6 @@ export default function RecordScreen() {
   const [images, setImages] = useState([]);
 
   // Processing state
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [processingStep, setProcessingStep] = useState(-1); // index into PROCESSING_STEPS
-  const [completedSteps, setCompletedSteps] = useState([]);
 
   const timerRef = useRef(null);
 
@@ -52,7 +51,7 @@ export default function RecordScreen() {
   useEffect(() => {
     (async () => {
       try {
-        const { status } = await Audio.requestPermissionsAsync();
+        const { status } = await requestRecordingPermissionsAsync();
         setHasPermission(status === 'granted');
         if (status !== 'granted') {
           Alert.alert(
@@ -63,9 +62,9 @@ export default function RecordScreen() {
         }
 
         // Configure audio mode for recording
-        await Audio.setAudioModeAsync({
-          allowsRecordingIOS: true,
-          playsInSilentModeIOS: true,
+        await setAudioModeAsync({
+          allowsRecording: true,
+          playsInSilentMode: true,
         });
       } catch (error) {
         console.error('Permission error:', error);
@@ -169,11 +168,9 @@ export default function RecordScreen() {
     try {
       console.log('[Recording] Starting...');
 
-      const { recording: newRecording } = await Audio.Recording.createAsync(
-        Audio.RecordingOptionsPresets.HIGH_QUALITY
-      );
+      await recorder.prepareToRecordAsync();
+      recorder.record();
 
-      setRecording(newRecording);
       setIsRecording(true);
       setIsPaused(false);
 
@@ -191,18 +188,18 @@ export default function RecordScreen() {
   };
 
   const pauseRecording = async () => {
-    if (!recording) return;
+    if (!isRecording) return;
 
     try {
       if (isPaused) {
-        await recording.startAsync();
+        recorder.record();
         timerRef.current = setInterval(() => {
           setSeconds((prev) => prev + 1);
         }, 1000);
         setIsPaused(false);
         showToast('info', 'Recording resumed');
       } else {
-        await recording.pauseAsync();
+        recorder.pause();
         if (timerRef.current) {
           clearInterval(timerRef.current);
         }
@@ -215,89 +212,126 @@ export default function RecordScreen() {
     }
   };
 
+  // Ask before stopping, so a recording is not ended by mistake
+  const confirmStop = () => {
+    Alert.alert('Stop recording?', 'Do you want to stop and save this lecture?', [
+      { text: 'Keep recording', style: 'cancel' },
+      { text: 'Stop', style: 'destructive', onPress: () => stopRecording() },
+    ]);
+  };
+
+  // A ref, so the alert buttons always see the latest recording
+  const saveAfterStop = () => {
+    const uri = pendingUriRef.current;
+    if (!uri) return;
+    pendingUriRef.current = null;
+    setPendingUri(null);
+    processAndSaveRecording(uri);
+  };
+
+  // Before saving, offer to add pictures (they become a PDF). Transcription is not on yet, so the audio is saved.
+  const askAboutPictures = () => {
+    if (images.length > 0) return saveAfterStop();
+    Alert.alert('Add pictures?', 'Pictures taken in this lecture are saved as one PDF.', [
+      { text: 'Add pictures', onPress: () => showImageOptions() },
+      { text: 'Continue without', onPress: () => Alert.alert('Continue without pictures?', 'You can still listen to the recording later.', [
+        { text: 'Go back', style: 'cancel' },
+        { text: 'Save', onPress: () => saveAfterStop() },
+      ]) },
+    ]);
+  };
+
   const stopRecording = async () => {
-    if (!recording) return;
+    if (!isRecording) return;
 
     try {
       if (timerRef.current) clearInterval(timerRef.current);
 
-      await recording.stopAndUnloadAsync();
-      const uri = recording.getURI();
+      await recorder.stop();
+      const uri = recorder.uri;
       setRecordingUri(uri);
-      setRecording(null);
       setIsRecording(false);
       setIsPaused(false);
 
-      // Auto-process immediately, no alert
-      processAndSaveRecording(uri);
+      // Hold the recording until the pictures question is answered
+      pendingUriRef.current = uri;
+      setPendingUri(uri);
+      askAboutPictures();
     } catch (error) {
       console.error('[Recording] Failed to stop:', error);
       showToast('error', 'Failed to stop recording: ' + error.message);
     }
   };
 
+  // Saves the lecture on this phone straight away, then sends it to the account in the background.
+  // If the phone is offline, it waits in the queue and sends when the connection returns.
   const processAndSaveRecording = async (uri) => {
-    setIsProcessing(true);
-    setCompletedSteps([]);
-    setProcessingStep(0);
-
+    const now = new Date();
     try {
-      for (let i = 0; i < PROCESSING_STEPS.length; i++) {
-        setProcessingStep(i);
-        await delay(PROCESSING_STEPS[i].duration);
-        setCompletedSteps((prev) => [...prev, i]);
+      let pdfLocal = null;
+      if (images.length > 0) {
+        try {
+          pdfLocal = await buildScanPdf(images);
+        } catch (err) {
+          console.error('[Record] Could not make the photo PDF:', err);
+        }
       }
 
-      const newId = `local_${Date.now()}`;
-      const now = new Date();
-
-      // Build simulated transcript and notes
-      const simulatedTranscript = `[Lecture transcript for "${topic}"]\n\nThis lecture was recorded on ${now.toLocaleDateString()} and has been automatically transcribed.\n\nThe lecture covers key concepts in ${topic}, including definitions, examples, and practical applications as presented by ${lecturer || 'the lecturer'}.`;
-
-      const simulatedNotes = `# ${topic}\n\n**Course:** ${courseCode || 'Unknown'} — ${courseName || ''}\n**Lecturer:** ${lecturer || 'N/A'}\n**Date:** ${now.toLocaleDateString()}\n\n## Overview\nThis lecture introduces ${topic} with core concepts and examples.\n\n## Key Points\n- Definitions and terminology\n- Foundational principles\n- Worked examples\n- Summary and revision tips\n\n## Notes\nFull notes are based on the recorded audio. Review the transcript for detailed content.`;
-
+      const localId = `local_${Date.now()}`;
       const newLecture = {
-        id: newId,
+        id: localId,
         course_code: courseCode || '',
         course_name: courseName || '',
         topic: topic.trim(),
         lecturer: lecturer.trim() || 'Unknown',
         date: now.toISOString(),
         duration: seconds,
-        status: 'processed',
+        status: 'saved',
         is_favorite: false,
         audio_url: uri,
-        transcript: simulatedTranscript,
-        structured_markdown: simulatedNotes,
+        transcript: null,
+        structured_markdown: null,
+        pdf_url: pdfLocal,
         images: images.map((imgUri, idx) => ({
-          id: `img_${newId}_${idx}`,
+          id: `img_${localId}_${idx}`,
           image_url: imgUri,
           order_index: idx,
         })),
         created_at: now.toISOString(),
-        _isLocal: true, // flag for future sync
+        _synced: false,
       };
 
-      // Save to AsyncStorage (local device storage)
       const existing = await AsyncStorage.getItem('local_lectures');
       const localLectures = existing ? JSON.parse(existing) : [];
       localLectures.unshift(newLecture);
       await AsyncStorage.setItem('local_lectures', JSON.stringify(localLectures));
 
-      showToast('success', 'Lecture saved!');
-      router.replace(`/lecture/${newId}`);
+      await enqueueLecture({
+        localId,
+        lecture: {
+          course_code: courseCode || '',
+          course_name: courseName || '',
+          topic: topic.trim(),
+          lecturer: lecturer.trim() || null,
+          date: now.toISOString(),
+          duration: seconds,
+        },
+        audioUri: uri,
+        pdfUri: pdfLocal,
+      });
+
+      showToast('success', 'Lecture saved. It will be sent to your account when you are online.');
+      router.replace(`/lecture/${localId}`);
     } catch (error) {
       console.error('[Record] Save error:', error);
       showToast('error', 'Failed to save lecture: ' + error.message);
-      setIsProcessing(false);
-      setProcessingStep(-1);
     }
   };
 
   const cancelRecording = async () => {
-    if (recording) {
+    if (isRecording) {
       try {
-        await recording.stopAndUnloadAsync();
+        await recorder.stop();
       } catch (e) {
         // Ignore cleanup errors
       }
@@ -307,7 +341,6 @@ export default function RecordScreen() {
       clearInterval(timerRef.current);
     }
 
-    setRecording(null);
     setIsRecording(false);
     setIsPaused(false);
     setSeconds(0);
@@ -326,48 +359,6 @@ export default function RecordScreen() {
     );
   }
 
-  if (isProcessing) {
-    return (
-      <SafeAreaView style={styles.safe}>
-        <View style={styles.centerContainer}>
-          <View style={styles.processingIndicator}>
-            <Feather name="cpu" size={32} color={colors.brand.primary} />
-          </View>
-          <Text style={styles.processingTitle}>Processing Lecture</Text>
-          <Text style={styles.processingSubtitle}>Please keep the app open</Text>
-
-          <View style={styles.stepsList}>
-            {PROCESSING_STEPS.map((step, idx) => {
-              const isDone = completedSteps.includes(idx);
-              const isActive = processingStep === idx && !isDone;
-              return (
-                <View key={step.id} style={styles.stepRow}>
-                  <View style={[
-                    styles.stepIconWrap,
-                    isDone && { backgroundColor: colors.tint.accent },
-                    isActive && { backgroundColor: colors.tint.primary },
-                  ]}>
-                    <Feather
-                      name={isDone ? 'check' : step.icon}
-                      size={16}
-                      color={isDone ? colors.brand.accent : isActive ? colors.brand.primary : colors.text.inactive}
-                    />
-                  </View>
-                  <Text style={[
-                    styles.stepLabel,
-                    isDone && { color: colors.brand.accent },
-                    isActive && { color: colors.text.primary },
-                  ]}>
-                    {step.label}
-                  </Text>
-                </View>
-              );
-            })}
-          </View>
-        </View>
-      </SafeAreaView>
-    );
-  }
 
   return (
     <SafeAreaView style={styles.safe}>
@@ -494,13 +485,20 @@ export default function RecordScreen() {
               <View style={{ width: 50 }} />
             )}
 
+            {/* Stopped recording waiting to be saved, after adding pictures */}
+            {pendingUri && !isRecording && (
+              <TouchableOpacity onPress={saveAfterStop} style={{ marginTop: 12, paddingVertical: 12, paddingHorizontal: 24, borderRadius: 12, backgroundColor: colors.brand.primary }}>
+                <Text style={{ color: '#fff', fontWeight: '600' }}>Save lecture</Text>
+              </TouchableOpacity>
+            )}
+
             {/* Main record button */}
             <TouchableOpacity
               style={[
                 styles.recordBtn,
                 !topic.trim() && !isRecording && styles.recordBtnDisabled,
               ]}
-              onPress={isRecording ? stopRecording : startRecording}
+              onPress={isRecording ? confirmStop : startRecording}
               disabled={!topic.trim() && !isRecording}
               activeOpacity={0.8}
             >

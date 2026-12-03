@@ -6,7 +6,8 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import PDFViewer from '../../components/viewers/PDFViewer';
-import { delay, DUMMY_QUESTIONS } from '../../services/dummyData';
+import useScreenProtection from '../../components/viewers/useScreenProtection';
+import { api } from '../../services/api';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -175,6 +176,9 @@ export default function QuestionViewScreen() {
   const [showPdfViewer, setShowPdfViewer] = useState(false);
   const [showImageViewer, setShowImageViewer] = useState(false);
 
+  // Past questions can't be screenshotted while this screen is open
+  useScreenProtection(true, 'question-screen');
+
   useEffect(() => {
     fetchQuestion();
   }, [id]);
@@ -182,23 +186,26 @@ export default function QuestionViewScreen() {
   const fetchQuestion = async () => {
     try {
       setLoading(true);
-      await delay(400);
-      const found = DUMMY_QUESTIONS.find((q) => q.id === id) || DUMMY_QUESTIONS[0];
-      // Map to the shape this screen expects
+      const res = await api.get(`/questions/${id}`);
+      const q = res.data;
+      const courseCode = q.course_code || '';
+      const examType = q.exam_type || 'Exam';
+      const session = q.academic_session || q.session || '';
       setQuestion({
-        id: found.id,
-        courseCode: found.courseCode,
-        title: `${found.courseCode} ${found.examType} ${found.session}`,
-        session: found.session,
-        semester: '',
-        type: found.examType,
-        pages: null,
-        imageUrl: found.fileUrl || null,
+        id: q.id,
+        courseCode,
+        title: [courseCode, examType, session].filter(Boolean).join(' '),
+        session,
+        semester: q.semester || '',
+        type: examType,
+        pages: q.page_count || null,
+        imageUrl: q.file_url || q.image_url || null,
         level: '',
         hasAccess: true,
       });
     } catch (err) {
       console.error('Failed to load question:', err);
+      setQuestion(null);
     } finally {
       setLoading(false);
     }
@@ -331,6 +338,7 @@ export default function QuestionViewScreen() {
             url={question.imageUrl}
             title={`${question.courseCode} ${question.type} - ${question.session}`}
             visible={showPdfViewer}
+            protect
             onClose={() => setShowPdfViewer(false)}
           />
         )}

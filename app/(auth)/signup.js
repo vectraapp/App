@@ -12,6 +12,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
 import { Feather, FontAwesome } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
+import { FEATURES } from '../../constants/features';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Input } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
@@ -72,7 +73,8 @@ export default function SignupScreen() {
     setLoading(true);
     try {
       await signup(email.trim(), password, displayName.trim(), termsAccepted);
-      router.replace({ pathname: '/(auth)/verify-email', params: { email: email.trim() } });
+      // Accounts are confirmed on sign-up and the session is stored, so go straight to onboarding
+      router.replace('/(auth)/onboarding');
     } catch (err) {
       showToast('error', err.message || 'Signup failed. Please try again.');
     } finally {
@@ -221,27 +223,31 @@ export default function SignupScreen() {
               style={styles.signupButton}
             />
 
-            {/* Divider */}
-            <View style={styles.divider}>
-              <View style={styles.dividerLine} />
-              <Text style={styles.dividerText}>or</Text>
-              <View style={styles.dividerLine} />
-            </View>
+            {FEATURES.googleSignIn && (
+              <>
+              {/* Divider */}
+              <View style={styles.divider}>
+                <View style={styles.dividerLine} />
+                <Text style={styles.dividerText}>or</Text>
+                <View style={styles.dividerLine} />
+              </View>
 
-            {/* Google Button */}
-            <TouchableOpacity
-              style={styles.googleBtn}
-              onPress={handleGoogleSignup}
-              disabled={googleLoading}
-              activeOpacity={0.8}
-            >
-              {googleLoading ? (
-                <Feather name="loader" size={18} color={colors.text.secondary} />
-              ) : (
-                <FontAwesome name="google" size={18} color="#EA4335" />
-              )}
-              <Text style={styles.googleBtnText}>Continue with Google</Text>
-            </TouchableOpacity>
+              {/* Google Button */}
+              <TouchableOpacity
+                style={styles.googleBtn}
+                onPress={handleGoogleSignup}
+                disabled={googleLoading}
+                activeOpacity={0.8}
+              >
+                {googleLoading ? (
+                  <Feather name="loader" size={18} color={colors.text.secondary} />
+                ) : (
+                  <FontAwesome name="google" size={18} color="#EA4335" />
+                )}
+                <Text style={styles.googleBtnText}>Continue with Google</Text>
+              </TouchableOpacity>
+              </>
+            )}
 
             {/* Login Link */}
             <View style={styles.loginContainer}>

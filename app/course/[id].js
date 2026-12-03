@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import PagerView from 'react-native-pager-view';
+import PagerView from '../../components/shared/Pager';
 import {
   View,
   Text,
@@ -25,9 +25,9 @@ import { Card, EmptyState, Button } from '../../components/shared';
 import PDFViewer from '../../components/viewers/PDFViewer';
 import VectraImageViewer from '../../components/viewers/ImageViewer';
 import { SkeletonQuestionList, SkeletonMaterialList } from '../../components/shared/Skeleton';
-import { delay } from '../../services/dummyData';
-import { AI_RESPONSES } from '../../constants/mockData';
 import { api } from '../../services/api';
+import { cachedGet } from '../../services/cache';
+import { FEATURES } from '../../constants/features';
 import useAuthStore from '../../store/authStore';
 
 const TABS = ['Questions', 'Materials', 'PDFs', 'Jot'];
@@ -35,6 +35,7 @@ const TABS = ['Questions', 'Materials', 'PDFs', 'Jot'];
 const FALLBACK_SESSIONS = ['2021/2022', '2022/2023', '2023/2024', '2024/2025', '2025/2026'];
 
 export default function CourseDetailScreen() {
+  const userKey = useAuthStore((s) => s.user?.id) || 'anon';
   const { id } = useLocalSearchParams();
   const router = useRouter();
   const { colors } = useTheme();
@@ -72,13 +73,13 @@ export default function CourseDetailScreen() {
         const cc = encodeURIComponent(courseCode);
 
         // Fetch approved uploads (visible to everyone)
-        const publishedRes = await api.get(`/uploads/published?course_code=${cc}&upload_type=past_question`);
+        const publishedRes = await cachedGet(`published:${cc}:past_question`, `/uploads/published?course_code=${cc}&upload_type=past_question`);
         const published = Array.isArray(publishedRes?.data) ? publishedRes.data : [];
 
         // Fetch current user's own uploads (they see their own regardless of status)
         let myOwn = [];
         try {
-          const myRes = await api.get(`/uploads/my-uploads?course_code=${cc}&upload_type=past_question`);
+          const myRes = await cachedGet(`my-uploads:${userKey}:${cc}:past_question`, `/uploads/my-uploads?course_code=${cc}&upload_type=past_question`, { maxAgeMs: 2 * 60 * 1000 });
           myOwn = Array.isArray(myRes?.data) ? myRes.data : [];
         } catch (_) {}
 
@@ -122,12 +123,12 @@ export default function CourseDetailScreen() {
       try {
         const cc = encodeURIComponent(courseCode);
 
-        const publishedRes = await api.get(`/uploads/published?course_code=${cc}&upload_type=textbook`);
+        const publishedRes = await cachedGet(`published:${cc}:textbook`, `/uploads/published?course_code=${cc}&upload_type=textbook`);
         const published = Array.isArray(publishedRes?.data) ? publishedRes.data : [];
 
         let myOwn = [];
         try {
-          const myRes = await api.get(`/uploads/my-uploads?course_code=${cc}&upload_type=textbook`);
+          const myRes = await cachedGet(`my-uploads:${userKey}:${cc}:textbook`, `/uploads/my-uploads?course_code=${cc}&upload_type=textbook`, { maxAgeMs: 2 * 60 * 1000 });
           myOwn = Array.isArray(myRes?.data) ? myRes.data : [];
         } catch (_) {}
 
@@ -141,6 +142,7 @@ export default function CourseDetailScreen() {
           edition: t.edition || '',
           type: t.material_type || 'Textbook',
           file_url: t.file_url,
+          fileType: t.file_type || null,
           course_code: t.course_code,
           myUpload: myOwn.some((m) => m.id === t.id),
           uploadStatus: t.status,
@@ -278,25 +280,32 @@ export default function CourseDetailScreen() {
   };
 
   const handleAIAction = async (action) => {
+    if (!FEATURES.ai) {
+      setAiResponse('AI study tools are coming soon.');
+      return;
+    }
     setAiLoading(true);
     setShowAISheet(false);
 
     try {
-      await delay(1200);
-      let text = '';
+      let prompt = '';
       if (action === 'summarize') {
-        text = AI_RESPONSES.summarizeQuestions(courseCode, filteredQuestions.length);
+        prompt = `Summarise what a student should focus on when revising ${courseCode}, based on its past exam questions.`;
       } else if (action === 'solve' && selectedQuestions.length > 0) {
         const question = questions.find((q) => q.id === selectedQuestions[0]);
-        text = AI_RESPONSES.solveQuestion(question?.title || 'Selected question');
+        prompt = `Help me solve this ${courseCode} past question: ${question?.title || 'the selected question'}. Show the steps.`;
       } else if (action === 'explain') {
-        text = AI_RESPONSES.explain(courseCode);
+        prompt = `Explain the core concepts of ${courseCode} for an exam.`;
       } else if (action === 'quiz') {
-        text = AI_RESPONSES.quiz(courseCode);
+        prompt = `Write five practice questions for ${courseCode}, with answers at the end.`;
       }
+      const res = await api.chatWithAI(null, prompt, []);
+      const text = res.data?.message || '';
       setAiResponse(text || 'No response available.');
     } catch (err) {
-      setAiResponse('Sorry, something went wrong. Please try again later.');
+      setAiResponse(err.status === 503
+        ? 'AI is not set up on the server yet.'
+        : 'Sorry, something went wrong. Please try again later.');
     } finally {
       setAiLoading(false);
     }
@@ -312,7 +321,6 @@ export default function CourseDetailScreen() {
   };
 
   const renderQuestion = ({ item }) => {
-    const isSelected = selectedQuestions.includes(item.id);
     const myStatus = item.myUpload ? MY_UPLOAD_STATUS[item.uploadStatus] || MY_UPLOAD_STATUS.pending : null;
     const isUpload = item.source === 'user_upload';
     const hasFile = !!item.imageUrl;
@@ -323,7 +331,7 @@ export default function CourseDetailScreen() {
         if (isImage) {
           setImageViewer({ visible: true, urls: [item.imageUrl], index: 0 });
         } else {
-          setPdfViewer({ url: item.imageUrl, title: item.title || courseCode });
+          setPdfViewer({ url: item.imageUrl, title: item.title || courseCode, protected: true });
         }
       } else if (!isUpload) {
         router.push(`/question/${item.id}`);
@@ -334,19 +342,10 @@ export default function CourseDetailScreen() {
       <Card
         style={[
           styles.questionCard,
-          isSelected && styles.questionCardSelected,
           item.myUpload && item.uploadStatus === 'rejected' && styles.questionCardRejected,
         ]}
         onPress={handleCardPress}
       >
-        <TouchableOpacity
-          style={styles.checkbox}
-          onPress={() => toggleQuestionSelection(item.id)}
-        >
-          <View style={[styles.checkboxInner, isSelected && styles.checkboxChecked]}>
-            {isSelected && <Feather name="check" size={14} color={colors.white} />}
-          </View>
-        </TouchableOpacity>
         <View style={styles.questionContent}>
           <View style={styles.questionHeader}>
             <View
@@ -378,15 +377,6 @@ export default function CourseDetailScreen() {
                 <Text style={styles.detailText}>{item.pages} pages</Text>
               </View>
             )}
-            {isUpload && hasFile && (
-              <TouchableOpacity
-                style={styles.viewDocBtn}
-                onPress={handleCardPress}
-              >
-                <Feather name="eye" size={11} color={colors.brand.primary} />
-                <Text style={styles.viewDocText}>View</Text>
-              </TouchableOpacity>
-            )}
           </View>
           {/* Status badge — only visible to the uploader */}
           {myStatus && (
@@ -404,7 +394,10 @@ export default function CourseDetailScreen() {
 
   const openTextbook = (item) => {
     if (!item.file_url) return;
-    const isImage = item.fileType === 'image' || /\.(jpg|jpeg|png|webp)$/i.test(item.file_url);
+    // Use the stored file type; only fall back to the file name when it is missing
+    const isImage = item.fileType
+      ? item.fileType === 'image'
+      : /\.(jpg|jpeg|png|webp)$/i.test(item.file_url);
     if (isImage) {
       setImageViewer({ visible: true, urls: [item.file_url], index: 0 });
     } else {
@@ -415,7 +408,9 @@ export default function CourseDetailScreen() {
   const renderTextbook = ({ item }) => (
     <Card
       style={styles.textbookCard}
-      onPress={item.file_url ? () => openTextbook(item) : null}
+      onPress={() => (item.file_url
+        ? openTextbook(item)
+        : Alert.alert('Nothing here yet', 'This material does not have a file yet.'))}
     >
       <View style={styles.textbookIcon}>
         <Feather name="book" size={24} color={colors.brand.primary} />
@@ -428,12 +423,6 @@ export default function CourseDetailScreen() {
             <Text style={styles.textbookTypeText}>{item.type}</Text>
           </View>
           {item.edition ? <Text style={styles.textbookEdition}>{item.edition}</Text> : null}
-          {item.file_url ? (
-            <View style={styles.viewDocBtn}>
-              <Feather name="eye" size={11} color={colors.brand.primary} />
-              <Text style={styles.viewDocText}>Open</Text>
-            </View>
-          ) : null}
         </View>
       </View>
     </Card>
@@ -763,24 +752,6 @@ export default function CourseDetailScreen() {
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={[styles.aiAction, selectedQuestions.length === 0 && styles.aiActionDisabled]}
-                onPress={() => handleAIAction('solve')}
-                disabled={selectedQuestions.length === 0}
-              >
-                <View style={styles.aiActionIcon}>
-                  <Feather name="edit-3" size={20} color={colors.brand.secondary} />
-                </View>
-                <View style={styles.aiActionContent}>
-                  <Text style={styles.aiActionTitle}>Solve Selected</Text>
-                  <Text style={styles.aiActionDesc}>
-                    {selectedQuestions.length > 0
-                      ? `Solve ${selectedQuestions.length} selected question(s)`
-                      : 'Select questions first'}
-                  </Text>
-                </View>
-              </TouchableOpacity>
-
-              <TouchableOpacity
                 style={styles.aiAction}
                 onPress={() => handleAIAction('explain')}
               >
@@ -814,6 +785,7 @@ export default function CourseDetailScreen() {
           visible={!!pdfViewer}
           url={pdfViewer?.url}
           title={pdfViewer?.title}
+          protect={!!pdfViewer?.protected}
           onClose={() => setPdfViewer(null)}
         />
 

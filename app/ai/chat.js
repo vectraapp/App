@@ -15,9 +15,11 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_AI_MESSAGES } from '../../services/dummyData';
+import { api } from '../../services/api';
+import { FEATURES } from '../../constants/features';
+import { ComingSoon } from '../../components/shared';
 
-export default function AIChatScreen() {
+function AIChatContent() {
   const { lectureId, topic, action } = useLocalSearchParams();
   const router = useRouter();
   const flatListRef = useRef(null);
@@ -28,42 +30,78 @@ export default function AIChatScreen() {
   const [input, setInput] = useState('');
   const [isTyping, setIsTyping] = useState(false);
 
-  useEffect(() => {
-    const initialMessages = [
-      {
-        id: 'sys_1',
-        role: 'assistant',
-        content: `I am your AI study assistant for "${topic || 'this lecture'}". How can I help you study?`,
-      },
-    ];
+  const intro = {
+    id: 'sys_1',
+    role: 'assistant',
+    content: `I am your AI study assistant for "${topic || 'this lecture'}". How can I help you study?`,
+  };
 
-    if (action && topic) {
-      setMessages(initialMessages);
-      handleAutoAction(action, topic);
-    } else if (lectureId) {
-      // Seed with dummy chat history
-      setMessages([...initialMessages, ...DUMMY_AI_MESSAGES]);
-    } else {
-      setMessages(initialMessages);
-    }
+  // Load saved history for a lecture, or start a fresh chat
+  useEffect(() => {
+    const load = async () => {
+      if (!lectureId) {
+        setMessages([intro]);
+        return;
+      }
+      try {
+        const res = await api.getChatHistory(lectureId);
+        const saved = (res.data || []).map((m) => ({
+          id: m.id,
+          role: m.role,
+          content: m.message,
+        }));
+        setMessages([intro, ...saved]);
+      } catch (err) {
+        setMessages([intro]);
+      }
+    };
+    load();
+    if (action && topic) runQuickAction(action);
   }, []);
 
-  const handleAutoAction = async (actionType, topicName) => {
+  const aiErrorText = (err) => (
+    err.status === 503
+      ? 'AI is not set up on the server yet. Ask the admin to add the AI key.'
+      : `Sorry, I could not answer that: ${err.message}`
+  );
+
+  // Quick actions turn into a prompt for the same chat endpoint. Recap is saved by the server.
+  const PROMPTS = {
+    explain: `Explain the key concepts of "${topic}" in simple terms, with examples.`,
+    quiz: `Write three short quiz questions on "${topic}", then wait for my answers.`,
+    flashcards: `Make five flashcards (front and back) for "${topic}".`,
+  };
+
+  const runQuickAction = async (actionType) => {
     setIsTyping(true);
     try {
-      await delay(1200);
-      let content;
-      if (actionType === 'recap') content = `Here's a quick recap of **${topicName}**:\n\n• Key concepts were introduced and explained with examples.\n• Important definitions and theorems were covered.\n• Practical applications were discussed.\n\nWould you like me to go deeper into any specific part?`;
-      else if (actionType === 'explain') content = `Let me explain the key concepts from **${topicName}** in simple terms:\n\nThe main ideas revolve around understanding the fundamental principles and how they apply in practice. The core concept can be broken down into three parts: definition, mechanism, and application.\n\nWhat specific concept would you like me to clarify?`;
-      else if (actionType === 'quiz') content = `Here's a quick quiz on **${topicName}**:\n\n**Q1:** What is the primary purpose of the main concept discussed?\n**Q2:** Explain the difference between the two main approaches.\n**Q3:** Give an example of how this is applied in a real scenario.\n\nTake your time to answer each question, then I'll give you feedback!`;
-      else if (actionType === 'flashcards') content = `Here are flashcards for **${topicName}**:\n\n**Card 1:**\nFront: What is [Key Term 1]?\nBack: [Key Term 1] is the process by which...\n\n**Card 2:**\nFront: Name the main types/categories\nBack: Type A, Type B, Type C\n\n**Card 3:**\nFront: What is the significance of [Concept]?\nBack: It is important because...\n\nSay "next" for more flashcards!`;
-      else content = 'I am ready to help you study. What would you like to know?';
-      setMessages((prev) => [...prev, { id: `auto_${Date.now()}`, role: 'assistant', content }]);
+      if (actionType === 'recap' && lectureId) {
+        const res = await api.generateRecap(lectureId);
+        addAssistant(res.data?.recap_text || 'No recap was generated.');
+      } else if (PROMPTS[actionType]) {
+        await askAI(PROMPTS[actionType], false);
+      }
     } catch (err) {
-      setMessages((prev) => [...prev, { id: `auto_${Date.now()}`, role: 'assistant', content: 'I am ready to help you study. What would you like to know?' }]);
+      addAssistant(aiErrorText(err));
     } finally {
       setIsTyping(false);
     }
+  };
+
+  const addAssistant = (content) => {
+    setMessages((prev) => [...prev, { id: `ai_${Date.now()}`, role: 'assistant', content }]);
+  };
+
+  const askAI = async (text, showUser = true) => {
+    if (showUser) {
+      setMessages((prev) => [...prev, { id: `user_${Date.now()}`, role: 'user', content: text }]);
+    }
+    const history = messages
+      .filter((m) => m.id !== 'sys_1')
+      .slice(-10)
+      .map((m) => ({ role: m.role, content: m.content }));
+    const res = await api.chatWithAI(lectureId || null, text, history);
+    addAssistant(res.data?.message || '');
   };
 
   const handleClearChat = () => {
@@ -75,14 +113,13 @@ export default function AIChatScreen() {
         {
           text: 'Clear',
           style: 'destructive',
-          onPress: () => {
-            setMessages([
-              {
-                id: 'sys_1',
-                role: 'assistant',
-                content: `I am your AI study assistant for "${topic || 'this lecture'}". How can I help you study?`,
-              },
-            ]);
+          onPress: async () => {
+            try {
+              if (lectureId) await api.clearChatHistory(lectureId);
+              setMessages([intro]);
+            } catch (err) {
+              Alert.alert('Could not clear chat', err.message);
+            }
           },
         },
       ]
@@ -91,30 +128,13 @@ export default function AIChatScreen() {
 
   const sendMessage = async () => {
     if (!input.trim()) return;
-
-    const userMessage = {
-      id: `user_${Date.now()}`,
-      role: 'user',
-      content: input.trim(),
-    };
-
-    setMessages((prev) => [...prev, userMessage]);
-    const messageText = input.trim();
+    const text = input.trim();
     setInput('');
     setIsTyping(true);
-
     try {
-      await delay(1200);
-      const aiResponses = [
-        `That's a great question about **${messageText.substring(0, 30)}...**\n\nBased on the material covered, the key thing to understand is that this concept builds on fundamental principles. Let me break it down:\n\n1. First, consider the basic definition\n2. Then look at how it's applied\n3. Finally, understand the edge cases\n\nWould you like me to elaborate on any of these points?`,
-        `Excellent question! Here's what you need to know:\n\nThe concept you're asking about is central to understanding this topic. In simple terms, it works by taking an input, processing it according to defined rules, and producing an output.\n\nFor your exam, remember: the key formula/algorithm is what professors love to test on!`,
-        `Let me explain this clearly:\n\nThis is one of the most commonly tested topics in past exams. The main point is that you need to understand both the theory AND the practical application.\n\nHere's a memory trick: think of it as [PROCESS → OUTPUT → VERIFICATION]\n\nDoes that help clarify things?`,
-        `Good question! This comes up a lot in past questions.\n\nThe short answer is: it depends on the context. In scenario A, you would apply method X. In scenario B, method Y is more appropriate.\n\nThe distinction examiners look for is whether you understand WHY each approach is used, not just HOW.`,
-      ];
-      const randomResponse = aiResponses[Math.floor(Math.random() * aiResponses.length)];
-      setMessages((prev) => [...prev, { id: `ai_${Date.now()}`, role: 'assistant', content: randomResponse }]);
+      await askAI(text);
     } catch (err) {
-      setMessages((prev) => [...prev, { id: `ai_${Date.now()}`, role: 'assistant', content: `Sorry, I encountered an error: ${err.message}. Please try again.` }]);
+      addAssistant(aiErrorText(err));
     } finally {
       setIsTyping(false);
     }
@@ -345,3 +365,25 @@ const createStyles = (colors) => StyleSheet.create({
     backgroundColor: colors.border,
   },
 });
+
+export default function AIChatScreen() {
+  const router = useRouter();
+  const { colors } = useTheme();
+  if (FEATURES.ai) return <AIChatContent />;
+  return (
+    <SafeAreaView style={{ flex: 1, backgroundColor: colors.background.primary }}>
+      <View style={{ flexDirection: 'row', alignItems: 'center', padding: 16 }}>
+        <TouchableOpacity onPress={() => router.back()} style={{ width: 40, height: 40, justifyContent: 'center' }}>
+          <Feather name="arrow-left" size={22} color={colors.text.primary} />
+        </TouchableOpacity>
+      </View>
+      <View style={{ padding: 20 }}>
+        <ComingSoon
+          icon="cpu"
+          title="AI study assistant coming soon"
+          message="Chat, recaps and practice tools are on the way."
+        />
+      </View>
+    </SafeAreaView>
+  );
+}

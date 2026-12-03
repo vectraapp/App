@@ -97,7 +97,8 @@ export const LIGHT_COLORS = {
 };
 
 // Default to dark mode (will be overridden by ThemeContext)
-export let COLORS = DARK_COLORS;
+// A copy, so switching themes never overwrites the palettes themselves
+export let COLORS = { ...DARK_COLORS };
 
 // Function to update the exported COLORS object
 export const setThemeColors = (isDark) => {

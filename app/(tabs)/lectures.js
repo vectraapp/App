@@ -7,18 +7,26 @@ import {
   TouchableOpacity,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useRouter } from 'expo-router';
-import { useFocusEffect } from '@react-navigation/native';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, EmptyState } from '../../components/shared';
 import { SkeletonLectureList } from '../../components/shared/Skeleton';
-import { delay, DUMMY_LECTURES } from '../../services/dummyData';
+import { cachedGet } from '../../services/cache';
+import useAuthStore from '../../store/authStore';
+
+// Route params and stored records can arrive as arrays or objects; always draw plain text
+const text = (value) => {
+  if (value == null) return '';
+  if (Array.isArray(value)) return value.join(', ');
+  return typeof value === 'object' ? '' : String(value);
+};
 
 function formatDuration(seconds) {
-  const mins = Math.floor(seconds / 60);
+  const total = Number(seconds) || 0;
+  const mins = Math.floor(total / 60);
   if (mins < 60) return `${mins} min`;
   const hrs = Math.floor(mins / 60);
   const remainMins = mins % 60;
@@ -50,6 +58,7 @@ function mapLecture(item) {
 }
 
 export default function LecturesScreen() {
+  const userKey = useAuthStore((s) => s.user?.id) || 'anon';
   const router = useRouter();
   const [lectures, setLectures] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -59,21 +68,33 @@ export default function LecturesScreen() {
   const fetchLectures = async () => {
     try {
       setLoading(true);
-      await delay(300);
-      // Merge locally recorded lectures (AsyncStorage) with dummy data
+      // Lectures recorded on this device, then the ones saved to the account
       const localJson = await AsyncStorage.getItem('local_lectures');
       const localLectures = localJson ? JSON.parse(localJson) : [];
-      // local lectures are already in backend snake_case format, dummy needs mapping
-      const mapped = DUMMY_LECTURES.map(mapLecture);
-      // local lectures: map them too but preserve audio_url as local uri
       const mappedLocal = localLectures.map((item) => ({
         ...mapLecture(item),
         audioUrl: item.audio_url, // local file URI
       }));
-      setLectures([...mappedLocal, ...mapped]);
+
+      let remote = [];
+      try {
+        const res = await cachedGet(`lectures:${userKey}`, '/lectures', { maxAgeMs: 2 * 60 * 1000 });
+        remote = (Array.isArray(res?.data) ? res.data : []).map(mapLecture);
+      } catch (err) {
+        console.warn('Could not load account lectures:', err.message);
+      }
+
+      // One entry per lecture: a phone copy that has been sent to the account shares its ID with the account copy
+      const seen = new Set();
+      const unique = [...mappedLocal, ...remote].filter((l) => {
+        if (seen.has(l.id)) return false;
+        seen.add(l.id);
+        return true;
+      });
+      setLectures(unique);
     } catch (err) {
       console.error('Failed to load lectures:', err);
-      setLectures(DUMMY_LECTURES.map(mapLecture));
+      setLectures([]);
     } finally {
       setLoading(false);
     }
@@ -97,7 +118,7 @@ export default function LecturesScreen() {
       >
         <View style={styles.lectureHeader}>
           <View style={styles.courseCodeBadge}>
-            <Text style={styles.courseCodeText}>{item.courseCode}</Text>
+            <Text style={styles.courseCodeText}>{text(item.courseCode)}</Text>
           </View>
           {isProcessing ? (
             <View style={styles.processingBadge}>
@@ -112,13 +133,13 @@ export default function LecturesScreen() {
           )}
         </View>
 
-        <Text style={styles.lectureTopic}>{item.topic}</Text>
-        <Text style={styles.lectureCourseName}>{item.courseName}</Text>
+        <Text style={styles.lectureTopic}>{text(item.topic)}</Text>
+        <Text style={styles.lectureCourseName}>{text(item.courseName)}</Text>
 
         <View style={styles.lectureFooter}>
           <View style={styles.lectureDetail}>
             <Feather name="user" size={13} color={colors.text.muted} />
-            <Text style={styles.lectureDetailText}>{item.lecturer}</Text>
+            <Text style={styles.lectureDetailText}>{text(item.lecturer)}</Text>
           </View>
           <View style={styles.lectureDetail}>
             <Feather name="clock" size={13} color={colors.text.muted} />
@@ -128,7 +149,7 @@ export default function LecturesScreen() {
             <View style={styles.lectureDetail}>
               <Feather name="image" size={13} color={colors.brand.secondary} />
               <Text style={[styles.lectureDetailText, { color: colors.brand.secondary }]}>
-                {item.photos.length}
+                {(item.photos || []).length}
               </Text>
             </View>
           )}

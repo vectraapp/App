@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
-import PagerView from 'react-native-pager-view';
+import React, { useState, useEffect, useRef } from 'react';
+import PagerView from '../../components/shared/Pager';
 import {
   View,
   Text,
@@ -17,14 +17,15 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import * as Clipboard from 'expo-clipboard';
-import { Audio } from 'expo-av';
+import { useAudioPlayer, useAudioPlayerStatus, setAudioModeAsync } from 'expo-audio';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { Card } from '../../components/shared';
+import { Card, ComingSoon } from '../../components/shared';
 import ShareLectureSheet from '../../components/sharing/ShareLectureSheet';
 import ShareCodeModal from '../../components/sharing/ShareCodeModal';
+import PDFViewer from '../../components/viewers/PDFViewer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { delay, DUMMY_LECTURES } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 const PHOTO_SIZE = (SCREEN_WIDTH - SIZES.padding * 3 - 8) / 3;
@@ -57,6 +58,7 @@ function mapLecture(item) {
     status: item.status || 'draft',
     isFavorite: item.is_favorite || false,
     audioUrl: item.audio_url || null,
+    pdfUrl: item.pdf_url || item.pdfUrl || null,
     transcript: item.transcript || null,
     structuredMarkdown: item.structured_markdown || null,
     photos: (item.images || []).map((img) => ({
@@ -79,32 +81,34 @@ export default function LectureDetailScreen() {
   const [photoViewerVisible, setPhotoViewerVisible] = useState(false);
   const [lecture, setLecture] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [pdfOpen, setPdfOpen] = useState(false);
   const [showShareSheet, setShowShareSheet] = useState(false);
   const [shareModalData, setShareModalData] = useState(null);
 
-  // Audio player state
-  const soundRef = useRef(null);
-  const [isPlaying, setIsPlaying] = useState(false);
-  const [audioLoading, setAudioLoading] = useState(false);
-  const [playbackPosition, setPlaybackPosition] = useState(0);
-  const [playbackDuration, setPlaybackDuration] = useState(0);
+  // Audio player state (player is released automatically on unmount)
+  const player = useAudioPlayer(null);
+  const playerStatus = useAudioPlayerStatus(player);
+  const [audioLoaded, setAudioLoaded] = useState(false);
+  const isPlaying = playerStatus.playing;
+  const audioLoading = audioLoaded && !playerStatus.isLoaded;
+  const playbackPosition = (playerStatus.currentTime || 0) * 1000;
+  const playbackDuration = (playerStatus.duration || 0) * 1000;
 
   useEffect(() => {
     fetchLecture();
-    // Cleanup audio on unmount
-    return () => {
-      if (soundRef.current) {
-        soundRef.current.unloadAsync().catch(() => {});
-      }
-    };
   }, [id]);
+
+  useEffect(() => {
+    if (playerStatus.didJustFinish) {
+      player.seekTo(0).catch(() => {});
+    }
+  }, [playerStatus.didJustFinish]);
 
   const fetchLecture = async () => {
     try {
       setLoading(true);
-      await delay(300);
 
-      // First check AsyncStorage for locally recorded lectures
+      // Lectures recorded on this device live in AsyncStorage
       const localJson = await AsyncStorage.getItem('local_lectures');
       const localLectures = localJson ? JSON.parse(localJson) : [];
       const localFound = localLectures.find((l) => l.id === id);
@@ -113,85 +117,73 @@ export default function LectureDetailScreen() {
         return;
       }
 
-      // Fall back to dummy data
-      const found = DUMMY_LECTURES.find((l) => l.id === id) || DUMMY_LECTURES[0];
-      setLecture(mapLecture(found));
+      // Otherwise load it from the account
+      const res = await api.getLecture(id);
+      setLecture(mapLecture(res.data));
     } catch (err) {
       console.error('Failed to load lecture:', err);
-      setLecture(mapLecture(DUMMY_LECTURES[0]));
+      setLecture(null);
     } finally {
       setLoading(false);
     }
   };
 
   const handleShare = async (shareData) => {
+    // Share codes look the lecture up in the database, so device-only recordings can't be shared yet
+    if (lecture?.id?.startsWith('local_')) {
+      Alert.alert('Not available yet', 'This lecture is only on this device. Sharing will work once lectures sync to your account.');
+      setShowShareSheet(false);
+      return;
+    }
     try {
-      await delay(600);
-      const code = 'DEMO01';
-      const deepLink = `vectra://sharing/preview?code=${code}`;
-      setShareModalData({ code, link: deepLink, expiresAt: null });
+      const res = await api.createShareCode({
+        code_type: 'lecture',
+        resource_id: lecture.id,
+        resource_metadata: { title: lecture.topic, course_code: lecture.courseCode },
+        expires_in_hours: shareData.expiryDays * 24,
+        max_uses: 50,
+      });
+      const { code, expiresAt } = res.data;
+      setShareModalData({ code, link: `vectra://sharing/preview?code=${code}`, expiresAt: expiresAt || null });
       setShowShareSheet(false);
     } catch (err) {
       console.error('Share failed:', err);
-      Alert.alert('Share Failed', 'Could not generate share link. Please try again.');
+      Alert.alert('Share Failed', err.message || 'Could not generate share link. Please try again.');
     }
   };
 
   // Audio playback functions
-  const onPlaybackStatusUpdate = useCallback((status) => {
-    if (status.isLoaded) {
-      setPlaybackPosition(status.positionMillis || 0);
-      setPlaybackDuration(status.durationMillis || 0);
-      setIsPlaying(status.isPlaying);
-      if (status.didJustFinish) {
-        setIsPlaying(false);
-        setPlaybackPosition(0);
-      }
-    }
-  }, []);
-
   const loadAndPlayAudio = async () => {
     if (!lecture?.audioUrl) return;
-    setAudioLoading(true);
     try {
-      await Audio.setAudioModeAsync({
-        allowsRecordingIOS: false,
-        playsInSilentModeIOS: true,
-        staysActiveInBackground: true,
+      await setAudioModeAsync({
+        allowsRecording: false,
+        playsInSilentMode: true,
+        shouldPlayInBackground: true,
       });
 
-      if (soundRef.current) {
-        await soundRef.current.unloadAsync();
-      }
-
-      const { sound } = await Audio.Sound.createAsync(
-        { uri: lecture.audioUrl },
-        { shouldPlay: true },
-        onPlaybackStatusUpdate,
-      );
-      soundRef.current = sound;
+      player.replace({ uri: lecture.audioUrl });
+      player.play();
+      setAudioLoaded(true);
     } catch (err) {
       console.error('Failed to load audio:', err);
       Alert.alert('Playback Error', 'Could not load the audio recording.');
-    } finally {
-      setAudioLoading(false);
     }
   };
 
   const togglePlayPause = async () => {
-    if (!soundRef.current) {
+    if (!audioLoaded) {
       await loadAndPlayAudio();
       return;
     }
     try {
-      const status = await soundRef.current.getStatusAsync();
-      if (status.isPlaying) {
-        await soundRef.current.pauseAsync();
+      if (player.playing) {
+        player.pause();
       } else {
-        if (status.positionMillis >= (status.durationMillis || 0) - 100) {
-          await soundRef.current.setPositionAsync(0);
+        if (player.currentTime >= (player.duration || 0) - 0.1) {
+          await player.seekTo(0);
         }
-        await soundRef.current.playAsync();
+        player.play();
       }
     } catch (err) {
       console.error('Playback toggle failed:', err);
@@ -199,11 +191,10 @@ export default function LectureDetailScreen() {
   };
 
   const seekRelative = async (ms) => {
-    if (!soundRef.current) return;
+    if (!audioLoaded) return;
     try {
-      const status = await soundRef.current.getStatusAsync();
-      const newPos = Math.max(0, Math.min(status.positionMillis + ms, status.durationMillis || 0));
-      await soundRef.current.setPositionAsync(newPos);
+      const newPos = Math.max(0, Math.min(player.currentTime + ms / 1000, player.duration || 0));
+      await player.seekTo(newPos);
     } catch (err) {
       console.error('Seek failed:', err);
     }
@@ -243,7 +234,6 @@ export default function LectureDetailScreen() {
     );
   }
 
-  const isProcessing = lecture.status === 'processing';
   const photos = lecture.photos || [];
 
   const openPhotoViewer = (photo) => {
@@ -253,26 +243,25 @@ export default function LectureDetailScreen() {
 
   const renderNotesTab = () => (
     <ScrollView contentContainerStyle={styles.tabContent} showsVerticalScrollIndicator={false}>
-      {isProcessing ? (
-        <Card style={styles.processingCard}>
-          <Feather name="loader" size={24} color={colors.brand.warning} />
-          <Text style={styles.processingTitle}>Processing Lecture</Text>
-          <Text style={styles.processingText}>
-            Your lecture is being transcribed and structured. This may take a few minutes.
-          </Text>
-        </Card>
-      ) : (
-        <Card style={styles.notesCard}>
-          <Text style={styles.notesContent}>
-            {lecture.structuredMarkdown || 'No structured notes available yet.'}
-          </Text>
-        </Card>
-      )}
+      <ComingSoon
+        icon="file-text"
+        title="Notes coming soon"
+        message="Structured notes will be made from your lecture once transcription is ready."
+      />
     </ScrollView>
   );
 
   const renderPhotosTab = () => (
     <View style={styles.photosContainer}>
+      {lecture.pdfUrl ? (
+        <TouchableOpacity
+          onPress={() => setPdfOpen(true)}
+          style={{ flexDirection: 'row', alignItems: 'center', gap: 8, padding: 14, marginBottom: 12, borderRadius: 12, backgroundColor: colors.background.secondary, borderWidth: 1, borderColor: colors.border }}
+        >
+          <Feather name="file-text" size={20} color={colors.brand.primary} />
+          <Text style={{ color: colors.text.primary, ...FONTS.semibold, fontSize: SIZES.sm }}>Open scanned PDF of the photos</Text>
+        </TouchableOpacity>
+      ) : null}
       {photos.length > 0 ? (
         <FlatList
           data={photos}
@@ -310,64 +299,21 @@ export default function LectureDetailScreen() {
 
   const renderTranscriptTab = () => (
     <ScrollView contentContainerStyle={styles.tabContent} showsVerticalScrollIndicator={false}>
-      {isProcessing ? (
-        <Card style={styles.processingCard}>
-          <Feather name="loader" size={24} color={colors.brand.warning} />
-          <Text style={styles.processingTitle}>Generating Transcript</Text>
-          <Text style={styles.processingText}>
-            The transcript will be available once processing is complete.
-          </Text>
-        </Card>
-      ) : (
-        <Card style={styles.notesCard}>
-          <Text style={styles.transcriptText}>
-            {lecture.transcript || 'No transcript available yet.'}
-          </Text>
-        </Card>
-      )}
+      <ComingSoon
+        icon="mic"
+        title="Transcription coming soon"
+        message="Your recording is saved and you can listen to it any time. Transcripts will appear here when this feature is ready."
+      />
     </ScrollView>
   );
 
   const renderAIToolsTab = () => (
     <ScrollView contentContainerStyle={styles.tabContent} showsVerticalScrollIndicator={false}>
-      <View style={styles.aiActions}>
-        <AIActionButton
-          icon="refresh-cw"
-          label="Quick Recap"
-          description="Get a brief summary of key points"
-          onPress={() => router.push({
-            pathname: '/ai/chat',
-            params: { lectureId: lecture.id, topic: lecture.topic, action: 'recap' },
-          })}
-        />
-        <AIActionButton
-          icon="book"
-          label="Explain Simply"
-          description="Simplify complex concepts"
-          onPress={() => router.push({
-            pathname: '/ai/chat',
-            params: { lectureId: lecture.id, topic: lecture.topic, action: 'explain' },
-          })}
-        />
-        <AIActionButton
-          icon="help-circle"
-          label="Practice Quiz"
-          description="Test your understanding"
-          onPress={() => router.push({
-            pathname: '/ai/chat',
-            params: { lectureId: lecture.id, topic: lecture.topic, action: 'quiz' },
-          })}
-        />
-        <AIActionButton
-          icon="layers"
-          label="Flashcards"
-          description="Create study flashcards"
-          onPress={() => router.push({
-            pathname: '/ai/chat',
-            params: { lectureId: lecture.id, topic: lecture.topic, action: 'flashcards' },
-          })}
-        />
-      </View>
+      <ComingSoon
+        icon="cpu"
+        title="AI tools coming soon"
+        message="Recaps, explanations, quizzes and flashcards for your lectures are on the way."
+      />
     </ScrollView>
   );
 
@@ -388,15 +334,6 @@ export default function LectureDetailScreen() {
               onPress={() => setShowShareSheet(true)}
             >
               <Feather name="share-2" size={20} color={colors.brand.secondary} />
-            </TouchableOpacity>
-            <TouchableOpacity
-              style={styles.aiBtn}
-              onPress={() => router.push({
-                pathname: '/ai/chat',
-                params: { lectureId: lecture.id, topic: lecture.topic },
-              })}
-            >
-              <Feather name="message-circle" size={20} color={colors.brand.secondary} />
             </TouchableOpacity>
           </View>
         </View>
@@ -428,9 +365,9 @@ export default function LectureDetailScreen() {
             <TouchableOpacity
               style={styles.audioSeekBtn}
               onPress={() => seekRelative(-15000)}
-              disabled={!soundRef.current}
+              disabled={!audioLoaded}
             >
-              <Feather name="rewind" size={18} color={soundRef.current ? colors.text.primary : colors.text.muted} />
+              <Feather name="rewind" size={18} color={audioLoaded ? colors.text.primary : colors.text.muted} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -449,9 +386,9 @@ export default function LectureDetailScreen() {
             <TouchableOpacity
               style={styles.audioSeekBtn}
               onPress={() => seekRelative(15000)}
-              disabled={!soundRef.current}
+              disabled={!audioLoaded}
             >
-              <Feather name="fast-forward" size={18} color={soundRef.current ? colors.text.primary : colors.text.muted} />
+              <Feather name="fast-forward" size={18} color={audioLoaded ? colors.text.primary : colors.text.muted} />
             </TouchableOpacity>
 
             <View style={styles.audioProgressArea}>
@@ -523,6 +460,8 @@ export default function LectureDetailScreen() {
           shareLink={shareModalData?.link}
           expiryDate={shareModalData?.expiresAt}
         />
+
+        <PDFViewer visible={pdfOpen} url={lecture.pdfUrl} title={lecture.topic} protect onClose={() => setPdfOpen(false)} />
 
         {/* Photo Viewer Modal */}
         <Modal

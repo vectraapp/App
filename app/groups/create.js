@@ -15,7 +15,7 @@ import { useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { delay } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function CreateGroupScreen() {
   const router = useRouter();
@@ -35,7 +35,12 @@ export default function CreateGroupScreen() {
     setError('');
     setLoading(true);
     try {
-      await delay(800);
+      await api.post('/groups', {
+        name: name.trim(),
+        course_code: courseCode.trim(),
+        course_name: courseName.trim() || null,
+        description: description.trim() || null,
+      });
       router.back();
     } catch (err) {
       setError(err.message || 'Failed to create group');

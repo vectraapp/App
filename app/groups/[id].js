@@ -17,7 +17,7 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_GROUPS, DUMMY_GROUP_MESSAGES } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function GroupChatScreen() {
   const { id, name } = useLocalSearchParams();
@@ -40,21 +40,15 @@ export default function GroupChatScreen() {
 
   const loadGroup = async () => {
     try {
-      await delay(400);
-      const found = DUMMY_GROUPS.find((g) => g.id === id) || DUMMY_GROUPS[0];
-      setGroup(found);
-      // Map DUMMY_GROUP_MESSAGES to the shape this screen uses
-      const msgs = DUMMY_GROUP_MESSAGES.map((m) => ({
-        id: m.id,
-        content: m.message,
-        is_mine: m.is_mine,
-        created_at: m.created_at,
-        display_name: m.sender_name,
-        sender_email: m.sender_email,
-      }));
-      setMessages(msgs);
-    } catch {
-      // Non-critical
+      const [groupRes, msgRes] = await Promise.all([
+        api.get(`/groups/${id}`),
+        api.get(`/groups/${id}/messages`),
+      ]);
+      setGroup(groupRes.data);
+      setMessages(msgRes.data || []);
+    } catch (err) {
+      console.error('Failed to load group:', err);
+      setGroup(null);
     } finally {
       setLoading(false);
     }
@@ -73,15 +67,15 @@ export default function GroupChatScreen() {
     setInput('');
     setSending(true);
 
-    const newMsg = {
-      id: `msg_${Date.now()}`,
-      content: text,
-      is_mine: true,
-      created_at: new Date().toISOString(),
-      display_name: 'You',
-    };
-    setMessages((prev) => [...prev, newMsg]);
-    setSending(false);
+    try {
+      const res = await api.post(`/groups/${id}/messages`, { content: text });
+      setMessages((prev) => [...prev, { ...res.data, is_mine: true }]);
+    } catch (err) {
+      Alert.alert('Message not sent', err.message || 'Please try again.');
+      setInput(text);
+    } finally {
+      setSending(false);
+    }
   };
 
   const handleShareInvite = async () => {
@@ -107,7 +101,7 @@ export default function GroupChatScreen() {
           style: 'destructive',
           onPress: async () => {
             try {
-              await delay(400);
+              await api.delete(`/groups/${id}/leave`);
               router.back();
             } catch (err) {
               Alert.alert('Error', err.message || 'Could not leave group');

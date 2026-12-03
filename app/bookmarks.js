@@ -13,7 +13,7 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES, SHADOWS } from '../constants/theme';
 import { useTheme } from '../context/ThemeContext';
 import { EmptyState } from '../components/shared';
-import { DUMMY_BOOKMARKS, delay } from '../services/dummyData';
+import { api } from '../services/api';
 
 const TABS = ['All', 'Questions', 'Lectures'];
 
@@ -39,9 +39,22 @@ export default function BookmarksScreen() {
 
   useEffect(() => {
     const load = async () => {
-      await delay(400);
-      setBookmarks(DUMMY_BOOKMARKS);
-      setLoading(false);
+      try {
+        const res = await api.get('/bookmarks');
+        setBookmarks((res.data || []).map((b) => ({
+          id: b.id,
+          type: b.resource_type,
+          content_id: b.resource_id,
+          title: b.title,
+          subtitle: b.subtitle,
+          note: b.note,
+          bookmarked_at: b.created_at,
+        })));
+      } catch (err) {
+        console.error('Failed to load bookmarks:', err);
+      } finally {
+        setLoading(false);
+      }
     };
     load();
   }, []);
@@ -53,8 +66,13 @@ export default function BookmarksScreen() {
     return true;
   });
 
-  const handleRemove = (id) => {
-    setBookmarks((prev) => prev.filter((b) => b.id !== id));
+  const handleRemove = async (id) => {
+    try {
+      await api.delete(`/bookmarks/${id}`);
+      setBookmarks((prev) => prev.filter((b) => b.id !== id));
+    } catch (err) {
+      console.error('Failed to remove bookmark:', err);
+    }
   };
 
   const handlePress = (item) => {

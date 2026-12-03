@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { startQueueWatcher } from '../services/syncQueue';
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
@@ -10,6 +11,12 @@ import useAuthStore from '../store/authStore';
 function RootLayoutContent() {
   const initialize = useAuthStore((s) => s.initialize);
   const { colors, isDark } = useTheme();
+
+  useEffect(() => {
+    // Sends recordings waiting on this phone whenever the connection is back
+    const stopWatching = startQueueWatcher();
+    return () => stopWatching();
+  }, []);
 
   useEffect(() => {
     initialize();

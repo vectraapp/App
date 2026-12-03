@@ -14,7 +14,7 @@ import { useRouter, useLocalSearchParams } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
-import { delay } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function JoinGroupScreen() {
   const router = useRouter();
@@ -31,7 +31,7 @@ export default function JoinGroupScreen() {
     setError('');
     setLoading(true);
     try {
-      await delay(800);
+      await api.post('/groups/join', { invite_code: code.trim().toUpperCase() });
       router.back();
     } catch (err) {
       setError(err.message || 'Failed to join group. Check your invite code.');

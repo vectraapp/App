@@ -1,360 +1,112 @@
 import React, { useState, useEffect } from 'react';
-import {
-  View,
-  Text,
-  StyleSheet,
-  FlatList,
-  TouchableOpacity,
-  ScrollView,
-} from 'react-native';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
-import { FONTS, SIZES, SHADOWS } from '../../constants/theme';
+import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { EmptyState, Loader } from '../../components/shared';
-import { DUMMY_REPEATED_QUESTIONS, delay } from '../../services/dummyData';
+import { api } from '../../services/api';
 
+// Shows which sessions and exam types have approved papers. Topic-level analysis needs the
+// text of each paper, which is not extracted yet, so it is not shown here.
 export default function CourseAnalysisScreen() {
   const { courseCode } = useLocalSearchParams();
   const router = useRouter();
   const { colors } = useTheme();
-
-  const [questions, setQuestions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [expanded, setExpanded] = useState(null);
-
   const styles = createStyles(colors);
+
   const code = courseCode ? decodeURIComponent(courseCode) : '';
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    loadData();
+    const load = async () => {
+      setLoading(true);
+      try {
+        const res = await api.get(`/questions/repeated/${encodeURIComponent(code)}`);
+        setData(res.data);
+      } catch (err) {
+        console.error('Failed to load paper coverage:', err);
+        setData(null);
+      } finally {
+        setLoading(false);
+      }
+    };
+    load();
   }, [code]);
 
-  const loadData = async () => {
-    setLoading(true);
-    await delay(400);
-    setQuestions(DUMMY_REPEATED_QUESTIONS[code] || []);
-    setLoading(false);
-  };
-
-  const maxAppearances = questions.length > 0 ? Math.max(...questions.map((q) => q.appearances)) : 1;
-
-  const renderQuestion = ({ item, index }) => {
-    const isExpanded = expanded === item.id;
-    const barWidth = `${(item.appearances / maxAppearances) * 100}%`;
-
-    return (
-      <TouchableOpacity
-        style={styles.card}
-        onPress={() => setExpanded(isExpanded ? null : item.id)}
-        activeOpacity={0.8}
-      >
-        <View style={styles.cardHeader}>
-          <View style={styles.rankBadge}>
-            <Text style={styles.rankText}>{index + 1}</Text>
-          </View>
-          <View style={styles.cardInfo}>
-            <Text style={styles.topicText} numberOfLines={isExpanded ? undefined : 2}>
-              {item.topic}
-            </Text>
-            <View style={styles.metaRow}>
-              <View style={[styles.tag, { backgroundColor: colors.tint.primary }]}>
-                <Feather name="repeat" size={10} color={colors.brand.primary} />
-                <Text style={[styles.tagText, { color: colors.brand.primary }]}>
-                  {item.appearances}x
-                </Text>
-              </View>
-              <Text style={styles.yearsText}>
-                {item.years[0]}–{item.years[item.years.length - 1]}
-              </Text>
-            </View>
-          </View>
-          <Feather
-            name={isExpanded ? 'chevron-up' : 'chevron-down'}
-            size={18}
-            color={colors.text.muted}
-          />
+  const renderBars = (rows, labelKey) => {
+    const max = Math.max(1, ...rows.map((r) => r.count));
+    return rows.map((r) => (
+      <View key={r[labelKey]} style={styles.row}>
+        <Text style={styles.rowLabel} numberOfLines={1}>{r[labelKey]}</Text>
+        <View style={styles.barTrack}>
+          <View style={[styles.barFill, { width: `${(r.count / max) * 100}%` }]} />
         </View>
-
-        {/* Frequency bar */}
-        <View style={styles.barContainer}>
-          <View style={[styles.barFill, { width: barWidth }]} />
-        </View>
-
-        {isExpanded && (
-          <View style={styles.expandedContent}>
-            <View style={styles.sampleBox}>
-              <Text style={styles.sampleLabel}>Sample Question</Text>
-              <Text style={styles.sampleText}>{item.sample}</Text>
-            </View>
-
-            <View style={styles.yearsRow}>
-              <Text style={styles.yearsLabel}>Years asked:</Text>
-              <View style={styles.yearsChips}>
-                {item.years.map((yr) => (
-                  <View key={yr} style={styles.yearChip}>
-                    <Text style={styles.yearChipText}>{yr}</Text>
-                  </View>
-                ))}
-              </View>
-            </View>
-
-            {item.tags && (
-              <View style={styles.tagsRow}>
-                {item.tags.map((tag) => (
-                  <View key={tag} style={styles.topicTag}>
-                    <Text style={styles.topicTagText}>{tag}</Text>
-                  </View>
-                ))}
-              </View>
-            )}
-          </View>
-        )}
-      </TouchableOpacity>
-    );
+        <Text style={styles.rowCount}>{r.count}</Text>
+      </View>
+    ));
   };
-
-  if (loading) {
-    return (
-      <SafeAreaView style={styles.container}>
-        <Loader />
-      </SafeAreaView>
-    );
-  }
 
   return (
-    <SafeAreaView style={styles.container}>
-      {/* Header */}
+    <SafeAreaView style={styles.safe}>
       <View style={styles.header}>
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Feather name="arrow-left" size={22} color={colors.text.primary} />
         </TouchableOpacity>
-        <View style={styles.headerCenter}>
-          <Text style={styles.headerTitle}>Most Repeated</Text>
-          {code ? <Text style={styles.headerSub}>{code}</Text> : null}
-        </View>
+        <Text style={styles.title}>Paper coverage</Text>
         <View style={{ width: 40 }} />
       </View>
 
-      {/* Info banner */}
-      <View style={styles.infoBanner}>
-        <Feather name="trending-up" size={14} color={colors.brand.secondary} />
-        <Text style={styles.infoText}>
-          Topics ranked by how often they appear across past exams
-        </Text>
-      </View>
-
-      {questions.length === 0 ? (
+      {loading ? (
+        <Loader />
+      ) : !data || data.total_questions === 0 ? (
         <EmptyState
-          icon="bar-chart-2"
-          title="No Analysis Yet"
-          subtitle="We don't have enough past questions to identify patterns for this course yet."
+          icon="file-text"
+          title="No approved papers yet"
+          message={`Approved past questions for ${code} will show here.`}
         />
       ) : (
-        <FlatList
-          data={questions}
-          keyExtractor={(item) => item.id}
-          renderItem={renderQuestion}
-          contentContainerStyle={styles.list}
-          showsVerticalScrollIndicator={false}
-        />
+        <ScrollView contentContainerStyle={styles.content}>
+          <Text style={styles.summary}>
+            {data.total_questions} approved paper{data.total_questions !== 1 ? 's' : ''} for {code}
+          </Text>
+
+          <Text style={styles.section}>By session</Text>
+          <View style={styles.card}>{renderBars(data.by_session, 'session')}</View>
+
+          <Text style={styles.section}>By exam type</Text>
+          <View style={styles.card}>{renderBars(data.by_type, 'type')}</View>
+
+          <Text style={styles.note}>
+            Topic analysis (which questions repeat) will be available once paper text is extracted.
+          </Text>
+        </ScrollView>
       )}
     </SafeAreaView>
   );
 }
 
-const createStyles = (c) =>
-  StyleSheet.create({
-    container: {
-      flex: 1,
-      backgroundColor: c.background.primary,
-    },
-    header: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      paddingHorizontal: 16,
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
-    },
-    backBtn: {
-      width: 40,
-      height: 40,
-      justifyContent: 'center',
-    },
-    headerCenter: {
-      flex: 1,
-      alignItems: 'center',
-    },
-    headerTitle: {
-      ...FONTS.bold,
-      fontSize: SIZES.lg,
-      color: c.text.primary,
-    },
-    headerSub: {
-      ...FONTS.regular,
-      fontSize: SIZES.sm,
-      color: c.text.muted,
-      marginTop: 1,
-    },
-    infoBanner: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginHorizontal: 16,
-      marginTop: 12,
-      marginBottom: 4,
-      padding: 10,
-      backgroundColor: c.tint.secondary,
-      borderRadius: 8,
-    },
-    infoText: {
-      ...FONTS.regular,
-      fontSize: SIZES.sm,
-      color: c.brand.secondary,
-      flex: 1,
-    },
-    list: {
-      padding: 16,
-      paddingBottom: 32,
-    },
-    card: {
-      backgroundColor: c.background.secondary,
-      borderRadius: 12,
-      marginBottom: 12,
-      padding: 14,
-      borderWidth: 1,
-      borderColor: c.border,
-      ...SHADOWS.small,
-    },
-    cardHeader: {
-      flexDirection: 'row',
-      alignItems: 'flex-start',
-      gap: 10,
-    },
-    rankBadge: {
-      width: 28,
-      height: 28,
-      borderRadius: 14,
-      backgroundColor: c.tint.primary,
-      justifyContent: 'center',
-      alignItems: 'center',
-      marginTop: 2,
-    },
-    rankText: {
-      ...FONTS.bold,
-      fontSize: SIZES.sm,
-      color: c.brand.primary,
-    },
-    cardInfo: {
-      flex: 1,
-    },
-    topicText: {
-      ...FONTS.semiBold,
-      fontSize: SIZES.base,
-      color: c.text.primary,
-      lineHeight: 20,
-    },
-    metaRow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 8,
-      marginTop: 6,
-    },
-    tag: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 4,
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      borderRadius: 12,
-    },
-    tagText: {
-      ...FONTS.semiBold,
-      fontSize: SIZES.xs,
-    },
-    yearsText: {
-      ...FONTS.regular,
-      fontSize: SIZES.xs,
-      color: c.text.muted,
-    },
-    barContainer: {
-      height: 4,
-      backgroundColor: c.tint.accent,
-      borderRadius: 2,
-      marginTop: 12,
-      overflow: 'hidden',
-    },
-    barFill: {
-      height: '100%',
-      backgroundColor: c.brand.accent,
-      borderRadius: 2,
-    },
-    expandedContent: {
-      marginTop: 14,
-      borderTopWidth: 1,
-      borderTopColor: c.border,
-      paddingTop: 14,
-      gap: 12,
-    },
-    sampleBox: {
-      backgroundColor: c.background.tertiary,
-      borderRadius: 8,
-      padding: 12,
-    },
-    sampleLabel: {
-      ...FONTS.semiBold,
-      fontSize: SIZES.xs,
-      color: c.text.muted,
-      marginBottom: 4,
-      textTransform: 'uppercase',
-      letterSpacing: 0.5,
-    },
-    sampleText: {
-      ...FONTS.regular,
-      fontSize: SIZES.sm,
-      color: c.text.secondary,
-      lineHeight: 20,
-    },
-    yearsRow: {
-      gap: 6,
-    },
-    yearsLabel: {
-      ...FONTS.semiBold,
-      fontSize: SIZES.xs,
-      color: c.text.muted,
-    },
-    yearsChips: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    yearChip: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      backgroundColor: c.tint.primaryLight,
-      borderRadius: 8,
-    },
-    yearChipText: {
-      ...FONTS.medium,
-      fontSize: SIZES.xs,
-      color: c.brand.primary,
-    },
-    tagsRow: {
-      flexDirection: 'row',
-      flexWrap: 'wrap',
-      gap: 6,
-    },
-    topicTag: {
-      paddingHorizontal: 8,
-      paddingVertical: 3,
-      backgroundColor: c.tint.secondary,
-      borderRadius: 8,
-    },
-    topicTagText: {
-      ...FONTS.medium,
-      fontSize: SIZES.xs,
-      color: c.brand.secondary,
-    },
-  });
+const createStyles = (c) => StyleSheet.create({
+  safe: { flex: 1, backgroundColor: c.background.primary },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: SIZES.padding,
+    paddingVertical: 12,
+  },
+  backBtn: { width: 40, height: 40, justifyContent: 'center' },
+  title: { fontSize: SIZES.lg, color: c.text.primary, ...FONTS.semibold },
+  content: { padding: SIZES.padding, gap: 12 },
+  summary: { fontSize: SIZES.md, color: c.text.secondary, ...FONTS.medium },
+  section: { fontSize: SIZES.sm, color: c.text.muted, marginTop: 8, ...FONTS.semibold },
+  card: { backgroundColor: c.background.secondary, borderRadius: 12, padding: 14, gap: 10 },
+  row: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  rowLabel: { width: 110, fontSize: SIZES.sm, color: c.text.primary, ...FONTS.regular },
+  barTrack: { flex: 1, height: 10, borderRadius: 5, backgroundColor: c.background.tertiary, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 5, backgroundColor: c.brand.primary },
+  rowCount: { width: 28, textAlign: 'right', fontSize: SIZES.sm, color: c.text.secondary, ...FONTS.medium },
+  note: { fontSize: SIZES.xs, color: c.text.muted, marginTop: 8, ...FONTS.regular },
+});

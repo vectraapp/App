@@ -72,8 +72,8 @@ export default function Index() {
           pulseAnimation.start();
         }, 1500);
 
-        // Wait for splash duration (5 seconds)
-        await new Promise(resolve => setTimeout(resolve, 5000));
+        // Keep the splash up briefly, then fade out
+        await new Promise(resolve => setTimeout(resolve, 1800));
 
         if (!isMounted) return;
 
@@ -87,7 +87,7 @@ export default function Index() {
           useNativeDriver: true,
         }).start();
 
-        await new Promise(resolve => setTimeout(resolve, 500));
+        await new Promise(resolve => setTimeout(resolve, 300));
 
         if (isMounted) {
           setAppIsReady(true);

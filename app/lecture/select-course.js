@@ -6,7 +6,8 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, Loader } from '../../components/shared';
-import { delay, DUMMY_COURSES } from '../../services/dummyData';
+import useCourseStore from '../../store/courseStore';
+import useAuthStore from '../../store/authStore';
 
 const createStyles = (colors) => StyleSheet.create({
   safe: {
@@ -88,8 +89,9 @@ export default function SelectCourseScreen() {
 
   const loadCourses = async () => {
     try {
-      await delay(300);
-      setCourses(DUMMY_COURSES);
+      const me = useAuthStore.getState().user;
+      if (me?.department_id) await useCourseStore.getState().loadForDepartment(me.department_id, me.current_level);
+      setCourses(useCourseStore.getState().allCourses);
     } catch (err) {
       console.error('Failed to load courses:', err);
     } finally {

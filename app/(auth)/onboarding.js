@@ -15,6 +15,7 @@ import { Button, Loader } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import useAuthStore from '../../store/authStore';
 import { api } from '../../services/api';
+import { ACTIVE_UNIVERSITY_CODE } from '../../constants/university';
 
 const TOTAL_STEPS = 6;
 
@@ -68,7 +69,7 @@ export default function OnboardingScreen() {
       setFetching(true);
       try {
         const res = await api.getUniversities();
-        setUniversities(res?.data || []);
+        setUniversities((res?.data || []).filter((u) => u.code === ACTIVE_UNIVERSITY_CODE));
       } catch (_) {}
       setFetching(false);
     };

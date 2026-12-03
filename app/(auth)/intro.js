@@ -22,7 +22,7 @@ const SLIDES = [
     id: '1',
     icon: 'mic',
     title: 'Record & Transcribe Lectures',
-    subtitle: 'Capture your lectures and get AI-powered transcriptions with structured notes automatically.',
+    subtitle: 'Record your lectures and listen back any time, from anywhere.',
   },
   {
     id: '2',

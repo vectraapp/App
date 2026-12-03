@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,7 +14,8 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Card, EmptyState } from '../../components/shared';
-import { DUMMY_COURSES } from '../../services/dummyData';
+import useCourseStore from '../../store/courseStore';
+import useAuthStore from '../../store/authStore';
 
 export default function BrowseScreen() {
   const router = useRouter();
@@ -24,29 +25,37 @@ export default function BrowseScreen() {
   const [selectedDepartment, setSelectedDepartment] = useState('all');
   const [selectedLevel, setSelectedLevel] = useState('all');
 
-  // Derive departments from DUMMY_COURSES
+  const allCourses = useCourseStore((s) => s.allCourses);
+  const departmentId = useAuthStore((s) => s.user?.department_id);
+  const currentLevel = useAuthStore((s) => s.user?.current_level);
+
+  useEffect(() => {
+    if (departmentId) useCourseStore.getState().loadForDepartment(departmentId, currentLevel);
+  }, [departmentId, currentLevel]);
+
+  // Derive departments from the loaded courses
   const allDepartments = useMemo(() => {
     const seen = new Set();
     const depts = [];
-    DUMMY_COURSES.forEach((c) => {
-      if (!seen.has(c.department)) {
+    allCourses.forEach((c) => {
+      if (c.department && !seen.has(c.department)) {
         seen.add(c.department);
         depts.push({ id: c.department_id, name: c.department });
       }
     });
     return depts;
-  }, []);
+  }, [allCourses]);
 
   // Get all unique levels
   const allLevels = useMemo(() => {
     const levels = new Set();
-    DUMMY_COURSES.forEach((c) => { if (c.level) levels.add(c.level); });
+    allCourses.forEach((c) => { if (c.level) levels.add(c.level); });
     return ['all', ...Array.from(levels).sort()];
-  }, []);
+  }, [allCourses]);
 
   // Filter courses
   const filteredCourses = useMemo(() => {
-    let filtered = [...DUMMY_COURSES];
+    let filtered = [...allCourses];
     if (selectedDepartment !== 'all') {
       filtered = filtered.filter((c) => c.department_id === selectedDepartment);
     }
@@ -62,7 +71,7 @@ export default function BrowseScreen() {
       );
     }
     return filtered;
-  }, [selectedDepartment, selectedLevel, searchQuery]);
+  }, [allCourses, selectedDepartment, selectedLevel, searchQuery]);
 
   // Group courses by department
   const groupedCourses = useMemo(() => {

@@ -14,7 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { Card } from '../../components/shared';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_SHARED_WITH_ME } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function SharedWithMeScreen() {
   const router = useRouter();
@@ -29,16 +29,16 @@ export default function SharedWithMeScreen() {
 
   const loadSharedItems = async () => {
     try {
-      await delay(400);
-      const mapped = DUMMY_SHARED_WITH_ME.map(item => ({
+      const res = await api.get('/shares/shared-with-me');
+      const mapped = (res.data || []).map(item => ({
         id: item.id,
-        title: item.resource_title,
-        course: item.course_code,
-        sharedBy: item.shared_by_email,
+        title: item.share_code?.resource_metadata?.title || item.share_code?.code_type,
+        course: item.share_code?.resource_metadata?.course_code || '',
+        sharedBy: item.share_code?.creator_email,
         sharedAt: new Date(item.redeemed_at),
         expiresAt: null,
-        type: item.resource_type,
-        resourceId: item.resource_id,
+        type: item.share_code?.code_type,
+        resourceId: item.share_code?.resource_metadata?.resource_id || null,
       }));
       setSharedItems(mapped);
     } catch (error) {

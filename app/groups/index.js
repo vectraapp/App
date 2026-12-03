@@ -14,7 +14,7 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { EmptyState, Card } from '../../components/shared';
-import { delay, DUMMY_GROUPS } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function GroupsScreen() {
   const router = useRouter();
@@ -28,9 +28,10 @@ export default function GroupsScreen() {
   const fetchGroups = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     try {
-      await delay(400);
-      setGroups(DUMMY_GROUPS);
-    } catch {
+      const res = await api.get('/groups/my');
+      setGroups(res.data || []);
+    } catch (err) {
+      console.error('Failed to load groups:', err);
       setGroups([]);
     } finally {
       setLoading(false);

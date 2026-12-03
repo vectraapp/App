@@ -19,6 +19,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { Button, Card } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import { api } from '../../services/api';
+import { ACTIVE_UNIVERSITY_CODE } from '../../constants/university';
 
 const EXAM_TYPES = ['Exam', 'Test', 'Quiz', 'Assignment'];
 const SEMESTERS = ['First Semester', 'Second Semester'];
@@ -67,7 +68,13 @@ export default function AdminUploadScreen() {
     try {
       const res = await api.getUniversities();
       const data = res?.universities || res?.data?.universities || res?.data || [];
-      setUniversities(Array.isArray(data) ? data : []);
+      // Only the active university is offered, and it is selected automatically
+      const active = (Array.isArray(data) ? data : []).filter((u) => u.code === ACTIVE_UNIVERSITY_CODE);
+      setUniversities(active);
+      if (active[0]) {
+        setSelectedUniversity(active[0]);
+        loadFaculties(active[0].id);
+      }
     } catch {
       showToast('error', 'Failed to load universities');
     } finally {
@@ -280,7 +287,8 @@ export default function AdminUploadScreen() {
               value={selectedUniversity?.name || selectedUniversity?.abbreviation}
               loading={loadingUniversities}
               placeholder="Select university"
-              onPress={() => openPicker('university', universities, 'Select University')}
+              disabled
+              onPress={() => {}}
               colors={colors}
               styles={styles}
             />

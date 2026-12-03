@@ -2,9 +2,13 @@
  * Vectra API Configuration
  */
 
-// Reads from EXPO_PUBLIC_API_URL in .env, falls back to hardcoded URL
-export const API_BASE_URL =
-  process.env.EXPO_PUBLIC_API_URL || 'http://172.20.182.66:3001/api/v1';
+import { Platform } from 'react-native';
+
+// Phones reach the backend over the network (EXPO_PUBLIC_API_URL in .env).
+// The laptop browser runs on the same machine as the backend, so it uses localhost.
+export const API_BASE_URL = Platform.OS === 'web'
+  ? 'http://localhost:8090/api/v1'
+  : process.env.EXPO_PUBLIC_API_URL || 'http://172.20.182.66:3001/api/v1';
 
 // API Endpoints
 export const API_ENDPOINTS = {

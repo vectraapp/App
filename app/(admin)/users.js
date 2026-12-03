@@ -14,7 +14,7 @@ import { FONTS, SIZES } from '../../constants/theme';
 import { Card, EmptyState } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import { useTheme } from '../../context/ThemeContext';
-import { delay, DUMMY_USERS } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 const ROLE_COLORS = {
   user: { bg: 'rgba(100, 116, 139, 0.15)', text: '#64748B' },
@@ -33,8 +33,8 @@ export default function AdminUsers() {
 
   const loadUsers = async () => {
     try {
-      await delay(400);
-      setUsers(DUMMY_USERS);
+      const res = await api.get('/users/all');
+      setUsers(res.data || []);
     } catch (err) {
       showToast('error', 'Failed to load users');
     } finally {

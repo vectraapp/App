@@ -2,13 +2,24 @@ import { create } from 'zustand';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../services/api';
 import useCourseStore from './courseStore';
+import { prefetchCourseUploads } from '../services/prefetch';
+import { clearCache } from '../services/cache';
 
-// Returns true if the user's department_id is a legacy mockData ID (no university prefix)
-// Real DB IDs have the format "oau-dept_phy", mockData IDs are "dept_phy"
+// Returns false for legacy department IDs that have no university prefix
+// Real DB IDs have the format "oau-dept_phy"
 const hasValidProfile = (user) => {
   const deptId = user?.department_id || user?.profile?.department_id;
   if (!deptId) return false;           // never completed onboarding
   return deptId.includes('-');         // real DB IDs always have a dash
+};
+
+// Loads only what this student needs: their department's courses for their part.
+// The department and part come from the account, so they are the same on any phone.
+const loadStudyData = async (u) => {
+  if (!u?.department_id) return;
+  await useCourseStore.getState().loadForDepartment(u.department_id, u.current_level);
+  // Save each course's papers in the background, so the course pages open straight away
+  prefetchCourseUploads(useCourseStore.getState().allCourses, u.id);
 };
 
 const useAuthStore = create((set, get) => ({
@@ -21,7 +32,6 @@ const useAuthStore = create((set, get) => ({
 
   initialize: async () => {
     try {
-      useCourseStore.getState().hydrate();
       const semesterRaw = await AsyncStorage.getItem('user_semester');
       const semester = semesterRaw ? parseInt(semesterRaw, 10) : 1;
 
@@ -101,8 +111,29 @@ const useAuthStore = create((set, get) => ({
     });
 
     // Pre-load course cache in background
-    const uniId = mergedUser.university_id || user?.profile?.university_id;
-    if (uniId) useCourseStore.getState().loadForUniversity(uniId);
+    loadStudyData(mergedUser);
+
+    return mergedUser;
+  },
+
+  // Sign in with the one-time code that was emailed to the user
+  loginWithCode: async (email, code) => {
+    const res = await api.verifyLoginCode(email, code);
+    const { user, session } = res.data;
+
+    await AsyncStorage.setItem('session', JSON.stringify(session));
+    api.token = session.access_token;
+
+    const mergedUser = { ...user, ...(user.profile || {}) };
+
+    set({
+      user: mergedUser,
+      session,
+      isAuthenticated: true,
+      onboardingCompleted: (user?.profile?.onboarding_completed || false) && hasValidProfile(user),
+    });
+
+    loadStudyData(mergedUser);
 
     return mergedUser;
   },
@@ -165,8 +196,7 @@ const useAuthStore = create((set, get) => ({
       if (user) {
         const mergedUser = { ...user, ...(user.profile || {}) };
         set({ user: mergedUser, onboardingCompleted: true, semester: semesterNum });
-        const uniId = mergedUser.university_id || user?.profile?.university_id;
-        if (uniId) useCourseStore.getState().loadForUniversity(uniId);
+        loadStudyData(mergedUser);
         return;
       }
     } catch (_) {}
@@ -186,6 +216,8 @@ const useAuthStore = create((set, get) => ({
 
   logout: async () => {
     try { await api.post('/auth/signout', {}); } catch (_) {}
+    await clearCache();
+    useCourseStore.getState().clearCache();
     await AsyncStorage.removeItem('session');
     api.token = null;
     set({ user: null, session: null, isAuthenticated: false, onboardingCompleted: false });

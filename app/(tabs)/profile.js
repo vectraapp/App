@@ -7,6 +7,7 @@ import {
   TouchableOpacity,
   Image,
   Modal,
+  Alert,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useRouter } from 'expo-router';
@@ -17,6 +18,8 @@ import { Button, Card } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
 import { useTheme } from '../../context/ThemeContext';
 import useAuthStore from '../../store/authStore';
+import { getSchoolNames } from '../../services/school';
+import GpaCalculator from '../../components/academics/GpaCalculator';
 
 export default function ProfileScreen() {
   const router = useRouter();
@@ -29,11 +32,32 @@ export default function ProfileScreen() {
   const [loading, setLoading] = useState(false);
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [avatarUrl, setAvatarUrl] = useState(user?.avatar_url || user?.avatarUrl || null);
+  const [schoolNames, setSchoolNames] = useState({ university: '', faculty: '', department: '' });
 
-  const handleLogout = async () => {
-    await logout();
-    showToast('info', 'You have been signed out.');
-    router.replace('/(auth)/login');
+  // Show names, not database IDs
+  useEffect(() => {
+    getSchoolNames(user)
+      .then(setSchoolNames)
+      .catch((err) => console.warn('Could not load school names:', err.message));
+  }, [user?.university_id, user?.faculty_id, user?.department_id]);
+
+  const handleLogout = () => {
+    Alert.alert(
+      'Sign out?',
+      'You will need to sign in again to see your courses and lectures.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Sign Out',
+          style: 'destructive',
+          onPress: async () => {
+            await logout();
+            showToast('info', 'You have been signed out.');
+            router.replace('/(auth)/login');
+          },
+        },
+      ]
+    );
   };
 
   const pickImage = async (useCamera = false) => {
@@ -144,19 +168,19 @@ export default function ProfileScreen() {
             {user?.university_id ? (
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>University</Text>
-                <Text style={styles.infoValue}>{user.university_id}</Text>
+                <Text style={styles.infoValue}>{schoolNames.university}</Text>
               </View>
             ) : null}
             {user?.faculty_id ? (
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>Faculty</Text>
-                <Text style={styles.infoValue}>{user.faculty_id}</Text>
+                <Text style={styles.infoValue}>{schoolNames.faculty}</Text>
               </View>
             ) : null}
             {user?.department_id ? (
               <View style={styles.infoRow}>
                 <Text style={styles.infoLabel}>Department</Text>
-                <Text style={styles.infoValue}>{user.department_id}</Text>
+                <Text style={styles.infoValue}>{schoolNames.department}</Text>
               </View>
             ) : null}
             {user?.current_level ? (
@@ -323,6 +347,7 @@ export default function ProfileScreen() {
 
         {/* Version */}
         <Text style={styles.version}>Vectra v1.0.0</Text>
+        <GpaCalculator />
       </ScrollView>
 
       {/* Photo Options Modal */}

@@ -15,7 +15,7 @@ import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button, Input } from '../../components/shared';
 import { useToast } from '../../components/shared/Toast';
-import { delay } from '../../services/dummyData';
+import { api } from '../../services/api';
 
 export default function ForgotPasswordScreen() {
   const router = useRouter();
@@ -43,7 +43,7 @@ export default function ForgotPasswordScreen() {
 
     setLoading(true);
     try {
-      await delay(800);
+      await api.post('/auth/password/reset', { email: email.trim() });
       setSent(true);
     } catch (err) {
       showToast('error', err.message || 'Failed to send reset link. Please try again.');

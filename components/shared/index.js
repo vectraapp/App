@@ -4,3 +4,4 @@ export { default as Card } from './Card';
 export { default as Loader } from './Loader';
 export { default as EmptyState } from './EmptyState';
 export { ToastProvider, useToast } from './Toast';
+export { default as ComingSoon } from './ComingSoon';
