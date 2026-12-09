@@ -27,7 +27,6 @@ import VectraImageViewer from '../../components/viewers/ImageViewer';
 import { SkeletonQuestionList, SkeletonMaterialList } from '../../components/shared/Skeleton';
 import { api } from '../../services/api';
 import { cachedGet } from '../../services/cache';
-import { logStudy } from '../../services/study';
 import { FEATURES } from '../../constants/features';
 import useAuthStore from '../../store/authStore';
 
@@ -328,7 +327,6 @@ export default function CourseDetailScreen() {
 
     const handleCardPress = () => {
       if (isUpload && hasFile) {
-        logStudy('open_pdf', courseCode);
         const isImage = item.fileType === 'image' || /\.(jpg|jpeg|png|webp)$/i.test(item.imageUrl);
         if (isImage) {
           setImageViewer({ visible: true, urls: [item.imageUrl], index: 0 });
@@ -786,6 +784,8 @@ export default function CourseDetailScreen() {
         <PDFViewer
           visible={!!pdfViewer}
           url={pdfViewer?.url}
+          studyCourse={courseCode}
+          studyKey={pdfViewer?.url}
           title={pdfViewer?.title}
           protect={!!pdfViewer?.protected}
           onClose={() => setPdfViewer(null)}

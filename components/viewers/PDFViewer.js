@@ -11,6 +11,7 @@ import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import useScreenProtection from './useScreenProtection';
+import { startStudy, finishStudy } from '../../services/study';
 
 // pdf.js renders each page to a <canvas>. There is no toolbar, download
 // button or text layer, so the file can't be saved or copied from the viewer.
@@ -98,7 +99,7 @@ function buildHtml(config) {
  * In-app PDF viewer.
  * `protect` blocks screenshots while the viewer is open. Use it for past questions.
  */
-export default function PDFViewer({ url, title, visible, onClose, protect = false }) {
+export default function PDFViewer({ url, title, visible, onClose, protect = false, studyCourse, studyKey }) {
   const { colors } = useTheme();
   const styles = createStyles(colors);
 
@@ -107,6 +108,13 @@ export default function PDFViewer({ url, title, visible, onClose, protect = fals
   const [html, setHtml] = useState(null);
 
   useScreenProtection(protect && visible, 'pdf-viewer');
+
+  // Time spent with the paper open counts as study (see services/study.js)
+  useEffect(() => {
+    if (!visible) return;
+    const startedAt = startStudy();
+    return () => { finishStudy(startedAt, studyCourse, studyKey || url); };
+  }, [visible]);
 
   useEffect(() => {
     if (!visible || !url) return;
