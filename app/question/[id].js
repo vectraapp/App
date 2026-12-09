@@ -8,6 +8,7 @@ import { useTheme } from '../../context/ThemeContext';
 import PDFViewer from '../../components/viewers/PDFViewer';
 import useScreenProtection from '../../components/viewers/useScreenProtection';
 import { api } from '../../services/api';
+import { logStudy } from '../../services/study';
 
 const { width: SCREEN_WIDTH } = Dimensions.get('window');
 
@@ -189,6 +190,7 @@ export default function QuestionViewScreen() {
       const res = await api.get(`/questions/${id}`);
       const q = res.data;
       const courseCode = q.course_code || '';
+      logStudy('open_pdf', courseCode);
       const examType = q.exam_type || 'Exam';
       const session = q.academic_session || q.session || '';
       setQuestion({

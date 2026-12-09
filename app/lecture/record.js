@@ -14,6 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { api } from '../../services/api';
 import { buildScanPdf } from '../../services/scanPdf';
 import { enqueueLecture } from '../../services/syncQueue';
+import { logStudy } from '../../services/study';
 import { FONTS, SIZES } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
 import { Button } from '../../components/shared';
@@ -320,6 +321,7 @@ export default function RecordScreen() {
         pdfUri: pdfLocal,
       });
 
+      logStudy('record_lecture', courseCode);
       showToast('success', 'Lecture saved. It will be sent to your account when you are online.');
       router.replace(`/lecture/${localId}`);
     } catch (error) {

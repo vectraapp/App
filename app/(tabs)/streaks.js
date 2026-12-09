@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -6,8 +6,8 @@ import {
   ScrollView,
   FlatList,
 } from 'react-native';
-import { ComingSoon } from '../../components/shared';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useRouter, useFocusEffect } from 'expo-router';
 import { Feather } from '@expo/vector-icons';
 import { FONTS, SIZES, SHADOWS } from '../../constants/theme';
 import { useTheme } from '../../context/ThemeContext';
@@ -24,6 +24,7 @@ function getIntensityColor(intensity, colors) {
 }
 
 export default function StreaksTab() {
+  const router = useRouter();
   const { colors } = useTheme();
   const styles = createStyles(colors);
 
@@ -31,20 +32,21 @@ export default function StreaksTab() {
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    const load = async () => {
-      try {
-        const res = await api.get('/streaks/me');
-        setData(res.data);
-      } catch (err) {
-        console.error('Failed to load streaks:', err);
-        setError(err.message);
-      } finally {
-        setLoading(false);
-      }
-    };
-    load();
+  const load = useCallback(async () => {
+    setError('');
+    try {
+      const me = await api.get('/streaks/me');
+      setData(me.data);
+    } catch (err) {
+      setError(err.message || 'Could not load your streaks.');
+    } finally {
+      setLoading(false);
+    }
   }, []);
+
+  // Reload every time the tab opens, so the numbers are current
+  useFocusEffect(useCallback(() => { load(); }, [load]));
+
 
   if (loading) {
     return (
@@ -53,18 +55,34 @@ export default function StreaksTab() {
   }
 
   if (error || !data) {
+    const notSetUp = /schema cache|does not exist|Could not find the table/i.test(error);
     return (
       <SafeAreaView style={styles.safe}>
-        <View style={{ flex: 1, justifyContent: 'center', padding: 20 }}>
-          <ComingSoon
-            icon="award"
-            title="Streaks coming soon"
-            message="Study streaks, badges and the leaderboard are being set up. They will appear here once they are ready."
-          />
+        <View style={styles.header}>
+          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+            <Feather name="arrow-left" size={22} color={colors.text.primary} />
+          </TouchableOpacity>
+          <Text style={styles.headerTitle}>Study Streaks</Text>
+          <View style={{ width: 38 }} />
+        </View>
+        <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24, gap: 12 }}>
+          <Feather name="wifi-off" size={40} color={colors.text.muted} />
+          <Text style={styles.sectionTitle}>
+            {notSetUp ? 'Streaks are being set up' : 'Could not load your streaks'}
+          </Text>
+          <Text style={{ color: colors.text.muted, textAlign: 'center', ...FONTS.regular }}>
+            {notSetUp
+              ? 'Your study streaks will appear here once the server is ready.'
+              : 'Check your connection, then try again.'}
+          </Text>
+          <TouchableOpacity onPress={() => { setLoading(true); load(); }} style={{ marginTop: 8, paddingHorizontal: 22, paddingVertical: 10, borderRadius: 10, backgroundColor: colors.brand.secondary }}>
+            <Text style={{ color: colors.white, ...FONTS.semibold }}>Try again</Text>
+          </TouchableOpacity>
         </View>
       </SafeAreaView>
     );
   }
+
 
   const heatmapRows = [];
   for (let row = 0; row < 5; row++) {
